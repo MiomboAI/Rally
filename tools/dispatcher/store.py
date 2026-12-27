@@ -1,0 +1,305 @@
+"""Destination state. Every ownership change linearizes inside BEGIN IMMEDIATE."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import base64
+import hashlib
+import json
+import random
+import sqlite3
+import time
+import uuid
+
+from .placement import rank, selected_pool
+
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+PRAGMA synchronous=FULL;
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS finding(
+ source TEXT, id TEXT, digest TEXT, body TEXT, created REAL, registered REAL, delivered REAL,
+ PRIMARY KEY(source,id));
+CREATE TABLE IF NOT EXISTS output(
+ task TEXT PRIMARY KEY, run TEXT, value TEXT);
+CREATE TABLE IF NOT EXISTS task(
+ id TEXT PRIMARY KEY, job TEXT NOT NULL, state TEXT NOT NULL, generation INTEGER DEFAULT 0,
+ due REAL NOT NULL, why TEXT DEFAULT '{}', checkpoint TEXT, result TEXT, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS submission(
+ source TEXT NOT NULL, request TEXT NOT NULL, body TEXT NOT NULL, task TEXT UNIQUE REFERENCES task(id),
+ refusal TEXT, created REAL NOT NULL, PRIMARY KEY(source,request));
+CREATE TABLE IF NOT EXISTS withdrawal(
+ source TEXT NOT NULL, project TEXT NOT NULL, request TEXT NOT NULL, created REAL NOT NULL,
+ PRIMARY KEY(source,project,request));
+CREATE TABLE IF NOT EXISTS attempt(
+ task TEXT REFERENCES task(id), generation INTEGER, machine TEXT, pool TEXT, session TEXT,
+ run TEXT UNIQUE, mib INTEGER, started REAL, finished REAL, failure TEXT, evidence TEXT, sample TEXT,
+ PRIMARY KEY(task,generation));
+CREATE TABLE IF NOT EXISTS saved_session(
+ run TEXT PRIMARY KEY REFERENCES attempt(run), resume_id TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS one_result ON attempt(task)
+ WHERE finished IS NOT NULL AND failure IS NULL;
+CREATE TABLE IF NOT EXISTS projection(
+ run TEXT PRIMARY KEY REFERENCES attempt(run), digest TEXT NOT NULL, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS handoff(
+ run TEXT PRIMARY KEY REFERENCES projection(run), request TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS forwarded(run TEXT PRIMARY KEY REFERENCES projection(run), consumed REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS draining(run TEXT PRIMARY KEY REFERENCES attempt(run));
+CREATE TABLE IF NOT EXISTS effect(
+ task TEXT REFERENCES task(id), key TEXT, generation INTEGER, state TEXT, receipt TEXT,
+ PRIMARY KEY(task,key));
+"""
+
+
+class Store:
+    def __init__(self, path, clock=time.time):
+        self.db = sqlite3.connect(path, isolation_level=None, timeout=15)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+        self.clock = clock
+
+    @contextmanager
+    def write(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+
+    def rows(self, query, *args):
+        return [dict(row) for row in self.db.execute(query, args)]
+
+    def submit(self, job, *, why=None):
+        task = job.get('order_id') or uuid.uuid4().hex
+        now = self.clock()
+        self.db.execute("INSERT INTO task(id,job,state,due,created,why) VALUES(?,?,'queued',?,?,?)",
+                        (task, json.dumps(job, allow_nan=False), now, now, json.dumps(why or {})))
+        return task
+
+    def get(self, task):
+        rows = self.rows("SELECT * FROM task WHERE id=?", task)
+        if not rows:
+            raise ValueError("unknown task")
+        row = rows[0]
+        for field in ("job", "why", "result"):
+            if row[field] is not None:
+                row[field] = json.loads(row[field])
+        return row
+
+    def note(self, attempt, message, *, blocker=None):
+        with self.write():
+            if self.current(attempt):
+                why = dict(held=message)
+                if blocker:
+                    why.update(blocker=blocker, fallback="rechecking the original run each cycle")
+                self.db.execute("UPDATE task SET why=? WHERE id=?", (json.dumps(why), attempt["task"]))
+
+    def queue(self):
+        return self.rows("SELECT id,state,generation,due,why FROM task WHERE state='queued' ORDER BY due,id")
+
+    def history(self, task):
+        return self.rows("SELECT * FROM attempt WHERE task=? ORDER BY generation", task)
+
+    def active(self):
+        attempts = self.rows("""SELECT * FROM attempt
+            WHERE finished IS NULL OR run IN (SELECT run FROM draining)""")
+        for attempt in attempts:
+            targets = self.get(attempt["task"])["job"]["targets"]
+            if isinstance(targets, dict):
+                attempt["workspace"] = targets.get(attempt["machine"])
+        return attempts
+
+    def release(self, run):
+        self.db.execute("DELETE FROM draining WHERE run=?", (run,))
+
+    def park(self, task, reason):
+        with self.write():
+            why = dict(blocker=reason, fallback="retrying the same order each cycle")
+            self.db.execute("UPDATE task SET why=? WHERE id=? AND state='queued'", (json.dumps(why), task))
+
+    def plan(self, task, job):
+        with self.write():
+            self.db.execute("UPDATE task SET job=? WHERE id=? AND state='queued'", (json.dumps(job), task))
+
+    def output(self, attempt, value):
+        data = base64.b64decode(value["content"], validate=True)
+        if len(data) > 16384 or hashlib.sha256(data).hexdigest() != value["sha256"]:
+            raise ValueError("invalid return digest")
+        with self.write():
+            if self.current(attempt):
+                # Freeze the first verified publication per run. Only the
+                # current generation may replace a previous run's review.
+                self.db.execute("""INSERT INTO output VALUES(?,?,?)
+                                ON CONFLICT(task) DO UPDATE SET run=excluded.run, value=excluded.value
+                                WHERE output.run != excluded.run""",
+                                (attempt["task"], attempt["run"], json.dumps(value)))
+
+    def verified(self, attempt, evidence, *, resume_id=None):
+        with self.write():
+            if self.current(attempt):
+                if resume_id:
+                    self.db.execute("INSERT OR IGNORE INTO saved_session VALUES(?,?)", (attempt["run"], resume_id))
+                    if not self.rows("SELECT 1 FROM saved_session WHERE run=? AND resume_id=?",
+                                     attempt["run"], resume_id):
+                        raise ValueError("saved session changed during observation")
+                self.db.execute("UPDATE task SET why=? WHERE id=?",
+                                (json.dumps(dict(verification=evidence)), attempt["task"]))
+
+    def resume(self, task):
+        """Return private resume arguments for the verified current attempt only."""
+        rows = self.rows("""SELECT s.resume_id,a.machine,t.job FROM task t
+            JOIN attempt a ON a.task=t.id AND a.generation=t.generation
+            JOIN saved_session s ON s.run=a.run
+            WHERE t.id=? AND json_extract(t.why,'$.verification.resumable')=1""", task)
+        if not rows:
+            return None
+        row = rows[0]
+        job = json.loads(row["job"])
+        return dict(resume_id=row["resume_id"], target=row["machine"], branch=job["branch"],
+                    worktree=job["targets"][row["machine"]].rsplit("/", 1)[-1])
+
+    def report(self):
+        return self.rows("""SELECT a.task, a.generation, a.run, a.machine, a.pool, a.session,
+            a.started, a.finished, a.failure, a.mib, t.state, t.job, a.evidence, p.digest AS projection, f.consumed AS recorded,
+            d.run IS NOT NULL AS draining FROM attempt a JOIN task t ON t.id=a.task
+            LEFT JOIN projection p ON a.run=p.run LEFT JOIN forwarded f ON f.run=a.run
+            LEFT JOIN draining d ON a.run=d.run ORDER BY a.started,a.run""")
+
+    def reserve(self, task, nodes, samples, skipped=None):
+        with self.write():
+            row, now = self.get(task), self.clock()
+            if row["state"] != "queued" or (row["due"] > now and not skipped):
+                return None
+            job = row["job"]
+            order, rejected = rank(job, nodes, samples, self.active(), self.history(task), now)
+            if job.get("target") and job["target"] not in nodes:
+                rejected[job["target"]] = ["target not registered"]
+            for machine, reason in (skipped or {}).items():
+                rejected[machine] = [reason]
+                if machine in order:
+                    order.remove(machine)
+            why = dict(ranked=order, rejected=rejected, at=now)
+            if not order:
+                why.update(blocker="no eligible worker" if nodes else "no registered worker",
+                           fallback="rechecking placement and harness currency each cycle")
+                if row["due"] > now and skipped:
+                    why.update(blocker="; ".join(dict.fromkeys(skipped.values())),
+                               fallback="retrying preparation after backoff", retry_at=row["due"])
+            self.db.execute("UPDATE task SET why=? WHERE id=?", (json.dumps(why), task))
+            if not order:
+                return None
+            name = order[0]
+            gen = row["generation"] + 1
+            run = uuid.uuid4().hex
+            session = f'{job["project"]}-{task[:12]}-g{gen}'
+            self.db.execute("UPDATE task SET state='running',generation=? WHERE id=?", (gen, task))
+            self.db.execute("""INSERT INTO attempt
+                (task,generation,machine,pool,session,run,mib,started,sample) VALUES(?,?,?,?,?,?,?,?,?)""",
+                            (task, gen, name, selected_pool(job, nodes[name], samples[name], self.active(), now)["id"], session, run,
+                             job["mib"], now, json.dumps(samples[name], allow_nan=False)))
+            return self.history(task)[-1]
+
+    def current(self, attempt):
+        return bool(self.rows("""SELECT 1 FROM task t JOIN attempt a
+            ON a.task=t.id AND a.generation=t.generation
+            WHERE t.id=? AND t.state='running' AND a.generation=? AND a.run=? AND a.finished IS NULL""",
+                              attempt["task"], attempt["generation"], attempt["run"]))
+
+    def checkpoint(self, attempt, oid):
+        with self.write():
+            if not self.current(attempt):
+                return False
+            self.db.execute("UPDATE task SET checkpoint=? WHERE id=?", (oid, attempt["task"]))
+            return True
+
+    def claim(self, attempt, key):
+        """Only the first claim may execute. Reconcile ambiguous sends before doing more."""
+        with self.write():
+            if not self.current(attempt):
+                return False
+            return self.db.execute("INSERT OR IGNORE INTO effect VALUES(?,?,?,'pending',NULL)",
+                                   (attempt["task"], key, attempt["generation"])).rowcount == 1
+
+    def publish(self, attempt, digest, request):
+        """Seal the exact compatibility request once, before the first worker handoff."""
+        with self.write():
+            if not self.current(attempt):
+                return False
+            inserted = self.db.execute("""INSERT OR IGNORE INTO projection
+                SELECT ?,?,? FROM effect WHERE task=? AND generation=? AND key=? AND state='pending'""",
+                (attempt["run"], digest, self.clock(), attempt["task"], attempt["generation"],
+                 "launch/" + str(attempt["generation"]))).rowcount == 1
+            if inserted:
+                self.db.execute("INSERT INTO handoff VALUES (?,?)",
+                                (attempt["run"], json.dumps(request, allow_nan=False)))
+            return inserted
+
+    def acknowledge(self, attempt, key, receipt):
+        with self.write():
+            if not self.current(attempt):
+                return False
+            return self.db.execute("""UPDATE effect SET state='done',receipt=?
+                WHERE task=? AND key=? AND generation=? AND state='pending'""",
+                                   (json.dumps(receipt), attempt["task"], key, attempt["generation"])).rowcount == 1
+
+    def finish(self, attempt, *, failure=None, evidence=None, result=None, draining=False, blocker=None):
+        """Only a running incarnation can spend retry budget or commit a result."""
+        with self.write():
+            if not self.current(attempt):
+                return False
+            task, gen = attempt["task"], attempt["generation"]
+            row, now = self.get(task), self.clock()
+            job = row["job"]
+            due = now
+            state = "succeeded" if failure is None else "failed"
+            prior = [a["failure"] for a in self.history(task) if a["failure"]]
+            recovery = job["replayable"] and row["checkpoint"]
+            local_resume = job.get("resume_id") and not job["replayable"] and failure != "oom"
+            pending = self.rows("SELECT key FROM effect WHERE task=? AND state='pending'", task)
+            if pending:
+                state = "held"
+                failure = failure or "unresolved effect"
+            elif job.get("order_id") and failure in ("preparation", "interrupted before launch"):
+                state = "queued"
+                if failure == "preparation":
+                    # Still allow another destination in this placement pass.
+                    due += min(900, 15 * 2 ** min(6, gen - 1))
+            elif (failure in ("oom", "lost", "transient") and gen < 3 and failure not in prior
+                  and (recovery or local_resume)):
+                state = "queued"
+                due += 2 ** gen + random.uniform(0, 1)
+                if failure == "oom":
+                    job["mib"] *= 2
+            if draining and state == "succeeded":
+                self.db.execute("INSERT INTO draining VALUES (?)", (attempt["run"],))
+            self.db.execute("""UPDATE attempt SET finished=?,failure=?,evidence=?
+                WHERE task=? AND generation=?""", (now, failure, json.dumps(evidence), task, gen))
+            why = dict(failure=failure, pending=pending, verification=row["why"].get("verification"))
+            if state == "queued" and failure == "preparation":
+                why.update(blocker="worker preparation failed", fallback="retrying preparation after backoff",
+                           retry_at=due)
+            if blocker:
+                why["blocker"] = blocker
+                if failure == "settings":
+                    why["verification"] = None
+            self.db.execute("""UPDATE task SET state=?,due=?,job=?,result=?,why=? WHERE id=?""",
+                            (state, due, json.dumps(job), json.dumps(result) if state == "succeeded" else None,
+                             json.dumps(why), task))
+            return True
+
+    def cancel(self, task):
+        """Fence results immediately. Retain occupied capacity until verified exit."""
+        if not self.db.in_transaction:
+            with self.write():
+                return self.cancel(task)
+        return self.db.execute("""UPDATE task SET state='cancelled'
+            WHERE id=? AND state IN ('queued','running')""", (task,)).rowcount == 1
+
+    def retired(self, attempt):
+        with self.write():
+            if self.get(attempt["task"])["state"] == "cancelled":
+                self.db.execute("""UPDATE attempt SET finished=?,failure='cancelled'
+                    WHERE run=? AND task=? AND finished IS NULL""",
+                                (self.clock(), attempt["run"], attempt["task"]))

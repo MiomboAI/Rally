@@ -1,0 +1,30 @@
+{
+  "members": {
+    "laptop-a": "exampleDeviceA",
+    "node-a": "exampleDeviceB",
+    "node-b": "exampleDeviceC"
+  },
+  "workers": ["node-a", "node-b"],
+  "port": 47128,
+  "interval": 15,
+  "default_mib": 8192,
+  "pool_cache": "/home/operator/.local/state/rally/meter.json",
+  "shares": {
+    "pool-a": {"node-a": 1}
+  },
+  "node": {
+    "role": "worker",
+    "os": "Linux",
+    "launcher": "/home/operator/.local/share/rally-tools/releases/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/fh-run",
+    "slots": 2,
+    "reserve_mib": 1024,
+    "max_mib": 16384,
+    "max_load": 4,
+    "light_only": false,
+    "ttl": 90,
+    "pool": "pool-a",
+    "capabilities": {"codex": "codex", "git": "git"},
+    "filesystem": {"native": [], "mounts": {}},
+    "sync": {}
+  }
+}

@@ -1,0 +1,14 @@
+# Coordinator systemd user timer: tick the watchdog every minute.
+# Install beside dispatcher-watchdog.service in ~/.config/systemd/user/.
+# OnBootSec covers the first tick after a reboot; OnUnitActiveSec keeps
+# ticking. A tick on a healthy dispatcher is a verified no-op.
+[Unit]
+Description=Rally dispatcher watchdog every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Unit=dispatcher-watchdog.service
+
+[Install]
+WantedBy=timers.target

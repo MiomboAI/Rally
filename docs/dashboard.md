@@ -1,0 +1,154 @@
+# Rally dashboard
+
+Follow worker load, tasks and workflows in a browser. On trusted hosts,
+the dashboard can also show and steer Rally tasks running on Linux
+or macOS. An initiator-only peer can host the dashboard.
+
+## Private HTTPS on the tailnet
+
+Run this command on any [configured peer](peers.md).
+
+```sh
+tools/rally dashboard
+```
+
+Open the printed HTTPS URL from a device that can reach this host over
+the tailnet. The local HTTP server binds only to IPv4 loopback. Rally
+starts [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+in the foreground for that server. Tailnet access rules determine who can
+view the page, including devices outside the Rally roster. Rally never
+configures public Funnel access.
+
+Rally picks the first free Serve port among 443, 8443 and 9443.
+Use `--https-port NUMBER` to choose a different one. Existing routes
+remain untouched. Ctrl+C closes the dashboard and its temporary route.
+The Tailscale daemon must be online with a DNS name and HTTPS enabled.
+For a live terminal, the viewer’s Tailscale login must match the Tailscale
+account that owns the dashboard host. Other viewers with page access
+can still inspect shared fleet metadata. Tagged hosts and hosts without
+an identifiable user owner only offer metadata. For a terminal, run the
+dashboard on an untagged device owned by your Tailscale account, add
+that device to the worker’s `terminal_hosts`, and open its private URL.
+
+## Local browser and demo
+
+```sh
+tools/rally dashboard --local --port 8765 --interval 10
+tools/rally dashboard --demo
+```
+
+Use `--local` for live metadata only on the same machine. Live data still
+requires the peer network. The loopback port defaults to 8765. Pass
+`--port 0` for a free port. The refresh interval defaults to ten seconds.
+
+Use `--demo` to try the controls with synthetic tasks and a simulated
+terminal. It needs no roster and sends no keys to real workers.
+
+## Follow activity
+
+- The active view shows workers as they respond. **Checking** means a
+  worker has yet to report. During a refresh, **Last seen** marks its
+  previous load or tasks. Select a row for the timestamp. Recent readings
+  stay visible for up to two refresh intervals plus one second. They
+  cannot enable a terminal and are excluded from live counts.
+- Expand **Partial data** to see pending and failed updates separately.
+  Load and task lists refresh independently. Summary counts show how
+  many workers reported. **Occupied slots** includes blocked workers
+  with a current reading. The free count excludes blocked workers.
+  Check memory and provider capacity before placing a new task.
+- **Pause** stops automatic refreshes. A refresh in progress or one you
+  request manually still checks for outstanding replies every second.
+- Check worker occupancy and queue depth before sending new work. Initiator-only
+  peers have no execution slots. Occupancy can include other observed
+  sessions, while the task table covers Rally orders only. An unreachable
+  worker may still be running jobs. Its last known load appears in
+  machine details and never counts toward current capacity.
+- Follow active tasks and inspect the next retry time in task details.
+  Select **All** to include completed tasks, then **Load older** to fetch
+  earlier batches. Automatic refresh polls active work only. Use
+  `tools/rally status "$task_id"` for detailed execution evidence.
+- Select a workflow to see related tasks across workers. Filter by
+  orchestrator or parent task to follow a single delegation. A task's
+  details link back to its parent, including completed parents in history.
+  See [agent workflows](orchestration.md) for the CLI equivalents.
+- The shared views exclude private briefs, input files, review returns
+  and saved-session identifiers. A live terminal can show private text
+  printed by the harness. Keep its contents and any copies private.
+
+## Choose trusted dashboard hosts
+
+Live terminals are off by default. To allow a dashboard on `laptop-a`,
+add this entry to the private Rally configuration on each Linux or
+macOS worker that should accept connections from it.
+
+```json
+{
+  "terminal_hosts": ["laptop-a"]
+}
+```
+
+Use the enrolled machine name from `members` for the host running
+`tools/rally dashboard`. The browser can be on a different device.
+Apply the change to the [Linux receiver](peers.md#run-the-worker-receiver)
+or [Mac worker](native-macos.md#task-terminals) when it is safe to restart.
+Omit the field or set it to `[]` to disable terminal access.
+
+**Trust the entire dashboard host.** The worker authorizes the peer
+device. Every process on a listed host can use the terminal action
+directly, even when the dashboard is closed. The browser login check
+applies only to requests through the dashboard. Only list hosts where
+all users and processes can be trusted to see output and send input to
+the worker’s eligible tasks. This setting has no effect on who can
+submit work or view shared status.
+
+## Interact with a running task
+
+If a verified running task has no terminal icon, open its details.
+The dashboard explains whether to use the private HTTPS URL, check the
+viewer’s Tailscale account or check worker support.
+
+1. Click the terminal icon in a running task’s row, or select the task
+   and choose **Open terminal**. The header shows the harness, worker,
+   project, task ID and attempt.
+2. Type directly into the terminal. Use the arrow keys, shortcuts, paste
+   and scrollback as in a local terminal. Ctrl+C copies a selection or
+   sends an interrupt when nothing is selected. Touch devices show an
+   extra row of keys. **Expand terminal** fits the browser window.
+3. Drag to select text. Use the copy button to copy the selection, or
+   the visible screen when nothing is selected. **Jump to live** returns
+   to the current prompt.
+4. Close the terminal to detach. If disconnected, choose **Reconnect**
+   and check the screen before sending more input. The task continues
+   independently. Rally never retries uncertain input.
+
+The browser runs a locally bundled Ghostty WebAssembly terminal. One
+private WebSocket carries the pane’s output, keystrokes and size changes.
+The dashboard keeps a single connection to the selected worker, which
+attaches a tmux control client to the existing session. A snapshot loads
+the initial screen and up to 120 recent history lines. New output streams
+as terminal bytes. Window changes request a new client size and the
+terminal follows the actual pane dimensions, which other attached clients
+can constrain. A resize can also change the layout seen by those clients.
+
+The pane receives input directly, including control characters. The
+browser cannot issue tmux commands, select a different pane or open an
+unrelated shell. Terminal traffic stays outside shared status, logs,
+receipts and the task outbox. Both peers need streaming support. Update
+the receiving worker before updating the dashboard.
+
+A terminal only connects to the selected running attempt. On a
+[Mac](native-macos.md#task-terminals), the worker must advertise
+`terminal_stream` and verify the private tmux session it created for
+that attempt. Personal sessions and completed tasks are unavailable.
+Use [the CLI](requests.md) to start a new task or recover a receipt.
+
+## Browser assets
+
+The dashboard serves the [Rally marks](https://miombo.com/brand/) and
+[Ghostty Web](https://www.npmjs.com/package/ghostty-web) from the local release.
+No CDN, package manager or build step is needed at runtime.
+`python3 -I -S tools/vendor_ghostty.py` reproduces the JS, parser and MIT
+notice from a digest-pinned npm archive. The browser build disables
+automatic link navigation and parser logging and releases document
+listeners on detach. The parser is stored as text for repository review
+and served as WebAssembly.

@@ -1,0 +1,113 @@
+"""Opt-in terminal views of public fleet metadata."""
+from __future__ import annotations
+
+
+def _text(value):
+    if value is None or value == "":
+        return "-"
+    # Never interpret terminal controls in remote status or provider messages.
+    return "".join(c if c.isprintable() else " " for c in str(value))
+
+
+def _table(headings, rows):
+    cells = [[_text(c) for c in row] for row in [headings, *rows]]
+    widths = [max(map(len, column)) for column in zip(*cells)]
+    return ["  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip() for row in cells]
+
+
+def _phase(task):
+    phase = task.get("phase") or task.get("state")
+    return _text(phase) + (" (draining)" if task.get("draining") else "")
+
+
+def _blocker(task):
+    reasons = [task["blocker"]] if task.get("blocker") else []
+    rejected = task.get("rejected")
+    for name, items in (rejected if isinstance(rejected, dict) else {}).items():
+        if isinstance(items, list) and items:
+            reasons.append(f"{name} ({', '.join(map(str, items))})")
+    return " — ".join(map(_text, reasons))
+
+
+def _worker(task):
+    return task.get("machine") or task.get("target")
+
+
+def _load(reply):
+    rows = []
+    for name, machine in sorted(reply["machines"].items()):
+        state = machine.get("state")
+        if state in ("idle", "busy", "full") and not machine.get("unreachable"):
+            slots = f"{_text(machine.get('occupied'))}/{_text(machine.get('slots'))}"
+            memory = machine.get("spare_mib")
+        else:
+            slots = memory = None
+        blocker = machine.get("blocker")
+        pools = [p for p in machine.get("pools") or [] if isinstance(p, dict)]
+        if not blocker and pools and all(p.get("blocker") for p in pools):
+            blocker = ", ".join(dict.fromkeys(str(p["blocker"]) for p in pools))
+        rows.append((name, state, slots, machine.get("active"), machine.get("queued"), memory, blocker))
+    return _table(("MACHINE", "STATE", "USED/TOTAL", "ACTIVE", "QUEUED", "SPARE MiB", "BLOCKER"), rows)
+
+
+def _listing(reply):
+    rows = [(t["id"], _worker(t), t.get("project"), t.get("harness"), _phase(t), _blocker(t))
+            for t in reply["tasks"]]
+    lines = (_table(("TASK ID", "WORKER", "PROJECT", "HARNESS", "PHASE", "BLOCKER"), rows)
+             if rows else ["No tasks in this page." if reply.get("before") else "No matching tasks reported."])
+    if reply.get("before"):
+        lines.append("Continue with the same filters and --all --before " + _text(reply["before"]))
+    return lines
+
+
+def _settings(settings):
+    if not isinstance(settings, dict):
+        return ""
+    labels = [_text(settings[k]) for k in ("harness", "model", "effort") if settings.get(k)]
+    for name in ("fast", "persistent"):
+        if type(settings.get(name)) is bool:
+            labels.append(name + (" on" if settings[name] else " off"))
+    return " · ".join(labels)
+
+
+def _details(task):
+    verification = task.get("verification")
+    if not isinstance(verification, dict):
+        verification = {}
+    values = [
+        ("Task", task.get("id")), ("Phase", _phase(task)), ("Worker", _worker(task)),
+        ("Source", task.get("source")), ("Session", task.get("session")),
+        ("Project", task.get("project")), ("Scope", task.get("scope")),
+        ("Workflow", task.get("workflow")), ("Attempt", task.get("generation")), ("Memory MiB", task.get("mib")),
+        ("Requested", _settings(task)), ("Verified", _settings(verification.get("settings") or {})),
+        ("Version", verification.get("version")), ("Confined", verification.get("confined")),
+        ("Blocker", _blocker(task)), ("Fallback", task.get("fallback")),
+    ]
+    return [f"{label:<11} {_text(value)}" for label, value in values if value is not None and value != ""]
+
+
+def render(action, reply):
+    if "error" in reply:
+        lines = ["Error  " + _text(reply["error"])]
+        last = reply.get("last_known") or reply.get("task")
+        if isinstance(last, dict):
+            lines += ["Last known status", *_details(last)]
+        if reply.get("fallback"):
+            lines.append(_text(reply["fallback"]))
+    elif action == "load":
+        lines = _load(reply)
+    elif action == "list":
+        lines = _listing(reply)
+    else:
+        lines = _details(reply["task"])
+    for name, reason in sorted(reply.get("unavailable", {}).items()):
+        lines.append(f"Unavailable  {_text(name)} — {_text(reason)}")
+    return "\n".join(lines)
+
+
+def progress(reply):
+    if "task" in reply:
+        task = reply["task"]
+        return " · ".join(filter(None, (_text(_worker(task)), _phase(task), _blocker(task))))
+    reasons = [f"{_text(name)} ({_text(reason)})" for name, reason in sorted(reply["unavailable"].items())]
+    return "Waiting for status from " + ", ".join(reasons)

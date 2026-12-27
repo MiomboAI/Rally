@@ -1,0 +1,276 @@
+# Order work and follow results with Rally
+
+Every [peer](peers.md) can send orders and see fleet activity. Only workers
+receive orders and execute tasks. An initiator-only peer needs the CLI and
+roster, including on a desktop with native execution disabled. No receiving
+service or coordinator is required to initiate work or inspect the fleet.
+
+These examples use the installed `rally` command. From a checkout, use
+`tools/rally` or `python3 -I tools/request.py` with the same arguments.
+Run `rally` for an overview and `rally submit --help` for task options.
+
+## Send a task
+
+```sh
+rally load --human
+rally submit --project sample --task "Implement the retry limit in the importer."
+```
+
+Include `--target node-a` (or `--machine node-a`) to require that destination.
+Without a target, Rally checks fleet load, chooses a worker and saves its
+choice before sending. The destination checks its own capacity before each
+launch. For three independent tasks on three specific machines, run three
+orders with those targets. Each returns its own request and task IDs.
+
+To group related orders, add `--workflow sample-review` and optionally
+`--orchestrator reviewer`. Use `--parent-task "$parent_id"` to link a
+child to an existing task. These labels are visible to all peers. See
+[agent workflows](orchestration.md) for exact formats and recovery.
+
+A confined lane uses its originating project. Inside a project directory,
+Rally infers the project slug. Elsewhere, supply `--project` or configure a default.
+A Linux worker creates a linked worktree from its local canonical checkout.
+Edits use a private Git index and branch tip. Use the [worker inspection
+commands](worktree-git.md) to see commits, staged changes and diffs.
+[Native macOS](native-macos.md) workers also create a fresh linked checkout
+for each worktree order. Use `--repo NAME` if the project contains
+multiple repositories. For a single task, `--worktree NAME --branch BRANCH`
+selects an existing linked checkout on that branch. No launch helper, remote
+shell, per-project configuration or separate approval is required.
+
+## Review a private packet with six agents
+
+Set `harness`, `model` and `packet` to the requested adapter, exact model ID
+and local input directory. This example requires an adapter and model that
+support ultra effort, fast mode and saved sessions.
+
+```sh
+rally submit \
+  --project sample --kind review --target node-a --agents 6 \
+  --harness "$harness" --model "$model" --effort ultra --fast --persistent \
+  --scope read-only --input "$packet" \
+  --task "Independently review the supplied evidence and cite the files supporting each finding."
+```
+
+- `--agents` accepts 1 to 256. One transaction creates the group and a
+  separate task for each agent, with its own workspace, session and result.
+  Each task starts as slots, memory and provider capacity permit.
+- For a Linux destination the input directory contains at most 2,048 regular files totaling 16 MiB.
+  Avoid links. Rally checks recognized `sha256sum` entries in `READY`,
+  `SHA256SUMS` and `SHA256SUMS.txt` and verifies the packet digest across
+  transfer. The agent reads the staged copy in `FH_INPUT_DIR`.
+- In `read-only` scope the project stays read-only. Rally asks each agent
+  to write `review.md` (up to 16 KiB) and its SHA-256 digest in `READY`
+  under `FH_RETURN_DIR`. [Collect each review](#save-a-review) on the
+  original machine. The default `worktree` scope permits edits in the
+  task's checkout.
+- Omit `--harness` and `--model` to let Rally select a harness and its best
+  known model. Effort defaults to the adapter's maximum. A busy pool cannot
+  substitute a weaker model. `--persistent` means the session must be saved
+  and resumable. It can be combined with `--effort ultra`. Speed is
+  independent. Use `--fast` or `--no-fast` to require a specific setting.
+  See [adapter details](../tools/dispatcher/README.md#execution-settings).
+- Set `--mib` for a memory budget and repeat `--requires` for required
+  capabilities. An unsupported setting or stale harness must surface in
+  the receipt, task status or machine load. Check the reported blocker and
+  fallback. Preserve the order while correcting the cause.
+
+## Receipts and retries
+
+The client prints a request ID before delivery. An accepted response includes
+`id` for the first task and `ids` for the full group. Record them all.
+Acceptance means the destination committed the tasks. A reservation can
+exist before the harness is verified. The `phase` field distinguishes a
+starting process, pending verification and verified execution.
+
+```sh
+rally receipt "$request_id"
+rally status "$task_id"
+```
+
+Use `receipt` on the original machine in the same project context to resolve
+an interrupted reply. It reads the saved receipt or retries the saved
+order at the original destination. If automatic placement failed before
+a route was chosen, `receipt` tries placement again. The client retries a
+pending delivery once. An initiator-only peer can recover with `receipt`
+from the CLI. Use the original project context for confined work.
+
+If preparation repeatedly fails, the worker retries after 15 seconds
+and doubles the delay up to 15 minutes. See the blocker and `retry_at`
+in the task details. The `status` reply includes the total `attempt_count`
+and the 50 most recent attempts.
+
+Rally rejects an unknown destination or an impossible adapter combination
+immediately. A known worker that is offline can still receive the original
+order when it returns. Orders have no automatic expiry. Withdraw obsolete
+work with `cancel` before it starts.
+
+A pending response exits 2. Validation and delivery errors exit 1. Adjust the per-peer
+timeout with `--wait SECONDS` before the command.
+
+For programmatic delivery, choose a unique 32-character lowercase hex
+`--key` before submitting and reuse it only with identical arguments from
+the same source. The destination stores its decision with the source and
+key. A new key creates new work. Never send an uncertain order to a second
+machine or use a new key to check the first.
+
+## Wait for a task
+
+Use one committed task ID from `ids`. Each member of a group has its own
+outcome. Anyone on the roster can follow it.
+
+```sh
+rally wait "$task_id" --human
+rally wait "$task_id" --timeout 600 --interval 5
+```
+
+Rally asks the workers for status, then follows the worker that confirmed
+the task. It keeps checking through temporary outages. The default timeout
+is 300 seconds including peer lookups, with a two-second pause between
+checks. Both durations accept positive fractional seconds. The global
+`--wait` sets a separate per-peer timeout.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The worker recorded success. Check `task.draining` to see if it still holds capacity. |
+| 1 | The task failed, was cancelled or is held. Also used for errors such as a task ID that every worker rejected. |
+| 124 | The wait timed out. Check `unavailable` and any `last_known` status. |
+| 130 | You interrupted the wait. |
+
+Waiting only reads status. You can repeat it with the same ID after a
+timeout or interruption. Running tasks continue independently. If delivery
+is still pending and you only have a request ID, use `rally receipt`.
+A legacy roster without `workers` asks every member for status. If a
+member never responds, an unknown task ID can time out with 124.
+List the receivers explicitly to avoid polling initiator-only peers.
+
+## Save a review
+
+On the machine and in the project context that placed a read-only order,
+set `private_dir` to an existing private directory and choose a new file.
+
+```sh
+rally result "$task_id" --output "${private_dir:?}/$task_id.md"
+```
+
+Rally checks the task ID, decodes the content and verifies its 16 KiB
+limit and SHA-256 digest. It creates a private file (mode `0600`) and
+prints a JSON summary with the task ID, path, byte count and digest.
+An existing file or symbolic link is left untouched. Choose another name
+to save a second copy. Omit `--output` to receive the original JSON with
+the digest and base64-encoded content. Treat that reply as private.
+
+## Cancel a task or withdraw an order
+
+Run these commands from the originating machine and project context.
+A task ID names one member of a swarm. The request key names the whole
+order, including any members that were accepted before a reply was lost.
+
+```sh
+rally cancel "$task_id"
+rally cancel --request "$request_id"
+```
+
+Cancellation fences queued work, retries and result acceptance. **Live
+sessions keep running.** A launch already in progress can still enter
+its session. Rally keeps counting that reservation and reports
+`draining: true` until it observes exit. Check `status` for the current
+state. Completed and held tasks, saved receipts and evidence are retained.
+An unknown cancellation outcome can be checked with `status` and safely
+retried with the same task ID.
+
+To stop delivery while waiting for a task ID, use `cancel --request`.
+The sender records withdrawal before contacting any worker. A request
+with no chosen destination stops locally. For a pinned route, withdrawal
+is confirmed only when the original worker records it. Until then work
+already sent might still start. On exit code 2 use
+`rally receipt "$request_id"` to repeat withdrawal. The local
+outbox service also retries interactive withdrawals. Neither retry
+resubmits the original order. A successful response lists task IDs,
+cancelled IDs and any still draining when the worker confirmed.
+
+## Fleet visibility
+
+For a quick summary, append `--human` to `load`, `list`, `status` or `wait`.
+The default JSON contains the complete reply. With `--human`, `wait` also
+prints changes in phase, blockers or connectivity to standard error.
+
+| Command | What to check |
+| --- | --- |
+| `rally load` | Worker state, occupied and total slots, queue depth, load, available memory, pools, harness versions and blockers |
+| `rally list` | Active and draining tasks across machines |
+| `rally list --all` | Include finished tasks in a bounded batch from each destination |
+| `rally list --all --before "$cursor"` | Continue from the previous batch's `before` value with the same filters |
+| `rally list --workflow sample-review --orchestrator reviewer` | Active tasks matching both labels exactly. Use either filter alone or add `--all` for history. |
+| `rally dashboard` | [Fleet dashboard](dashboard.md) on private HTTPS with optional task terminals. Use `--local` for metadata only |
+| `rally status "$task_id"` | Origin, destination, session, attempts, requested settings, verification evidence and blockers |
+| `rally wait "$task_id"` | [Wait for an outcome](#wait-for-a-task) and return the final status |
+
+The active list includes all pages. History reads up to 100 tasks per
+worker per request, sorted within each batch. Each worker has its own
+position in the returned cursor. Keep the same roster and filters and
+continue until `before` is null, even when a filtered batch is empty.
+Check `unavailable` on each batch. On a partial read, keep the original
+cursor to retry that batch. A task ID also works directly with `status`.
+
+In the dashboard, **All** reads the first history batch. **Load older**
+extends the searchable list. The timer updates live work only. Use
+**Refresh history** to reload recent completions. Paste a full task ID
+in search and choose **Look up this task ID** to inspect older work
+directly. For an eligible Linux or macOS task, open the drawer to access its
+[interactive terminal](dashboard.md#interact-with-a-running-task).
+
+Any peer can query the same workers. An explicit `workers` list keeps
+initiator-only members out of worker discovery. For compatibility, a
+roster without that list queries all members. Check `unavailable` for
+incomplete coverage. An unreachable machine may still be running tasks.
+`load` labels it `offline` and, when available, shows its timestamped
+`last_known` sample separately. This cached observation never supplies
+live placement capacity.
+Use `verification` for observed evidence. Requested fields alone do not
+establish that a harness started or that a session was saved. Shared views
+exclude prompts, packet contents, private return files and transcripts.
+
+## Resume a saved session
+
+The original source and project context can retrieve the private `resume`
+fields with `status` once the session is verified. Preserve the target,
+worktree, branch and `resume_id`. After the previous attempt exits, use
+those fields and the original settings to order a single follow-up.
+
+```sh
+rally submit --project sample --task "Recheck the disputed finding." \
+  --target "$target" --worktree "$worktree" --branch "$branch" \
+  --harness "$harness" --model "$model" --resume-id "$resume_id" \
+  --effort ultra --fast --persistent --scope read-only --input "$packet"
+```
+
+Resume on the original worker. Preserve the original result and keep the
+follow-up task ID separately. A saved conversation does not transfer a
+running process or authorize a duplicate launch.
+
+## Operational reports
+
+This optional external desk automation is independent of Rally orders
+and visibility. When the collector is configured for your machine,
+write a private UTF-8 file up to 256 KiB at
+`~/projects/rally/reports/<id>.md` outside checkouts. Use a fresh
+ID and include the machine, time, problem, non-secret evidence and any
+related task IDs. Send work separately through `submit`.
+
+The desk's outbound automation collects reports from each configured
+node, registers each finding in SQLite and returns `<id>.ack`. Check
+`status` for `registered`, plus the ID, source, registration time and
+digest. This confirms receipt of the report. Follow any task separately
+by its task ID. Keep the report pending until acknowledged.
+
+The desk command `python3 -I tools/dispatch.py --config dispatcher.json reports`
+lists source, ID, digest and creation, registration and delivery times.
+A registered finding with no delivery time still needs acknowledgement.
+
+When the desk is unavailable, reports stay on their source machines.
+The collector flags reports overdue by more than two minutes, unconfirmed
+deliveries and invalid records. Check `report_alerts` in the desk's private
+`requests.json` and service logs, including after recovery from an outage.
+Preserve the original report for retries. A changed report or conflicting
+acknowledgement requires investigation.

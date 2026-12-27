@@ -1,0 +1,52 @@
+name: Conformance tools
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_macos:
+        description: Run installation and onboarding checks on a macOS runner
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check for deployment material
+        run: |
+          if git grep -IlE "(BEGIN (OPENSSH|RSA|EC) PRIVATE KEY|[[:alnum:]_-]+[.]ts[.]net|[/]root[/])" -- .
+          then exit 1
+          else test "$?" -eq 1
+          fi
+      - run: python -S -m unittest tests.test_genericity -v
+      - run: python -S -m unittest discover -s tests -v
+      - run: python -m compileall -q tools
+      - run: python -I -S tools/evaluate.py
+  linux-setup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check installation and CLI with umask 002
+        run: |
+          umask 002
+          python -S -m unittest tests.test_install tests.test_onboarding tests.test_wait_cli -v
+  macos-setup:
+    # Only manual dispatch supplies this boolean. Pushes and PRs skip this job.
+    if: inputs.run_macos == true
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -S -m unittest tests.test_install tests.test_onboarding -v

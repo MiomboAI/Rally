@@ -1,0 +1,3 @@
+# Coordinator user crontab. Keep this line once, including across reboot.
+# Output is logged, not discarded: each tick reports restarted/verified/stale.
+* * * * * cd "$HOME/workspace/rally" && /usr/bin/python3 -I tools/dispatch.py --config dispatcher.json watchdog >>dispatcher-watchdog.log 2>&1

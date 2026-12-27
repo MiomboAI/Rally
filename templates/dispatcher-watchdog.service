@@ -1,0 +1,16 @@
+# Coordinator systemd user service: one watchdog tick per timer firing.
+# For desks with a working systemd user manager only. Desks without a user
+# bus (no /run/user/<uid>, no DBUS_SESSION_BUS_ADDRESS) cannot use this;
+# use the cron template or any external recurring scheduler instead.
+# Install as ~/.config/systemd/user/dispatcher-watchdog.service, adjust
+# paths, then: systemctl --user daemon-reload
+# Enable the timer, not this service: systemctl --user enable --now dispatcher-watchdog.timer
+# For boot-without-login recovery the account also needs lingering:
+# loginctl enable-linger (operator decision; not done by any tool here).
+[Unit]
+Description=Rally dispatcher watchdog tick
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/workspace/rally
+ExecStart=/usr/bin/python3 -I tools/dispatch.py --config dispatcher.json watchdog

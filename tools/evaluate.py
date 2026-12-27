@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Score dispatcher behavior on isolated local fixtures. No deployment input or agent launch."""
+from __future__ import annotations
+
+from contextlib import closing
+import json
+from pathlib import Path
+import sys
+import tempfile
+import time
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests import rollback_fixture
+from tests.conformance_fixture import deployment, write_meter
+from tools import job_lint
+from tools.dispatcher import (conformance, hygiene as checks, inventory, observations, record, restart_proof,
+                              routes, scope, supervision, sync_proof)
+from tools.dispatcher.engine import Engine
+from tools.dispatcher.placement import rank
+from tools.dispatcher.store import Store
+
+
+class ScenarioFailure(ValueError):
+    def __init__(self, reason, evidence):
+        super().__init__(reason)
+        self.evidence = evidence
+
+
+def require(ok, reason, evidence=None):
+    if not ok:
+        raise ScenarioFailure(reason, evidence)
+
+
+def audit(root):
+    """Check an enabled desk, one worker, one advisory target and a direct order."""
+    config, _ = deployment(root)
+    write_meter(config)
+    store = Store(root / "dispatcher.sqlite")
+    (root / "watchdog.json").write_text("true")
+    with closing(store.db), supervision.owner(root) as service:
+        service.sleep(0.001)
+        report = conformance.audit(config, store, root)
+    require(report["total"] > 0 and report["passed"] == report["total"], "incomplete fixture conformance", report)
+    return report
+
+
+def admission(root):
+    config, _ = deployment(root)
+    adapter = routes.Routes(config)
+    job = config["jobs"]["sample"]
+    denied = []
+    for name, changes in (("stale", {"age": 180}), ("capped", {"remaining": 0}),
+                          ("auth", {"auth_verified": False}), ("model", {"model": "other"})):
+        write_meter(config, **changes)
+        sample = adapter.sample("node-a")
+        order, _ = rank(job, adapter.nodes, {"node-a": sample}, [], [], time.time())
+        require(not order, "admitted invalid provider evidence")
+        denied.append(name)
+    write_meter(config)
+    order, rejected = rank(job, adapter.nodes, adapter.probe(), [], [], time.time())
+    require(order == ["node-a"] and "not a worker" in rejected["node-b"], "incorrect placement")
+    return dict(denied=denied, eligible=order, advisory_excluded=True)
+
+
+def intake(root):
+    config, _ = deployment(root)
+    job = config["jobs"]["sample"]
+    routes.check_job(job, config)
+    command = job_lint.arguments(json.dumps(dict(task="Check documentation", project="sample")))
+    require("--project=sample" in command, "missing scope")
+    blocked = []
+    for label, call in (
+        ("direct", lambda: job_lint.arguments("fh-run")),
+        ("chained", lambda: job_lint.arguments('{"task":"sample"} && true')),
+        ("effort", lambda: routes.check_job(dict(job, effort="invalid"), config)),
+        ("fast", lambda: routes.check_job(dict(job, fast=1), config)),
+    ):
+        try:
+            call()
+        except ValueError:
+            blocked.append(label)
+        else:
+            raise ValueError("invalid order accepted")
+    return dict(blocked=blocked)
+
+
+def handoff(root):
+    """Intercept the private recorder and worker boundary. Keep the real desk checks."""
+    config, samples = deployment(root)
+    write_meter(config)
+    adapter = routes.Routes(config)
+    job = dict(config["jobs"]["sample"])
+    store = Store(root / "dispatcher.sqlite")
+    prepared = []
+    status = {}
+
+    def worker(name, operation, args, **kwargs):
+        if operation == "probe":
+            return dict(samples[name])
+        if operation == "verify-workspace":
+            return dict(verified=True, workspace=args["workspace"], branch=args["branch"], mounts=args["mounts"])
+        if operation == "prepare":
+            require(store.report()[0]["recorded"] is not None, "worker contacted before record")
+            prepared.append(args["run"])
+            return {"prepared": args["run"]}
+        if operation == "status":
+            return status
+        raise ValueError("unexpected worker operation")
+
+    adapter.request = worker
+    engine = Engine(store, adapter, root)
+    with closing(store.db), patch.object(routes, "invoke") as recorder:
+        task = store.submit(job)
+        # The recorder consumes the exact request before returning to the dispatcher.
+        recorder.side_effect = lambda argv, **kw: record.guard(config, store, argv[1:], adapter)
+        require(not engine.cycle()["errors"], "fixture launch failed")
+        attempt, = store.history(task)
+        run = attempt["run"]
+        require(prepared == [run], "missing worker preparation")
+        status.update(run=run, admitted=True, entered=True, code=0, ended=time.time(),
+                      unit=scope.unit(run), cgroup="/" + scope.unit(run), limits={})
+        require(run in engine.cycle()["errors"] and store.current(attempt), "missing scope evidence accepted")
+        status["limits"] = scope.limits(job["mib"])
+        require(not engine.cycle()["errors"] and store.get(task)["state"] == "succeeded", "result lost")
+        require(recorder.call_count == 1 and not store.finish(attempt, result="duplicate"), "duplicate accepted")
+        return dict(sends=recorder.call_count, prepared=len(prepared), unconfined_rejected=True,
+                    accepted=1, duplicate_accepted=False)
+
+
+def cancellation(root):
+    config, samples = deployment(root)
+    store = Store(root / "dispatcher.sqlite")
+    with closing(store.db):
+        task, other = (store.submit(config["jobs"]["sample"]) for _ in range(2))
+        attempt = store.reserve(task, config["nodes"], samples)
+        require(attempt and store.cancel(task), "failed to cancel active task")
+        require(not store.finish(attempt, result="late"), "late completion accepted")
+        require(not store.reserve(other, config["nodes"], samples), "capacity released prematurely")
+        reasons = store.get(other)["why"]["rejected"]["node-a"]
+        require({"workspace reserved", "pool slots full (1/1 reserved)"}.issubset(reasons), "reservation missing")
+        store.retired(attempt)
+        require(store.reserve(other, config["nodes"], samples), "verified exit did not release capacity")
+        return dict(held_for=reasons, late_accepted=False, reused_after_exit=True)
+
+
+def hygiene(root):
+    now = time.time()
+    entry = dict(machine="node-a", session="sample-task", created=now - 14 * 86400, identity="example")
+    owner = dict(entry, creator="coordinator")
+    outcomes = dict(older=observations.expiry(entry, owner, now),
+                    younger=observations.expiry(entry, owner, now - 1),
+                    other=observations.expiry(entry, dict(owner, identity="other"), now),
+                    unknown=observations.expiry(entry, {}, now))
+    require(outcomes == dict(older="review", younger="protected", other="protected", unknown="protected"),
+            "unsafe session disposition")
+    home = root / "fixture"
+    (home / "projects").mkdir(parents=True)
+    node = {"ttl": 60}
+    require(checks.home_status(inventory.home(home, {}), node, time.time())[0], "clean home rejected")
+    (home / "loose.py").touch()
+    (home / "work").mkdir()
+    (home / "misplaced/.git").mkdir(parents=True)
+    passed, detail = checks.home_status(inventory.home(home, {}), node, time.time())
+    require(not passed and detail["strays"] == 3, "home drift was not reported")
+    require((home / "loose.py").exists() and (home / "work").is_dir()
+            and (home / "misplaced/.git").is_dir(), "inspection modified the home")
+    return dict(outcomes, home=detail)
+
+
+def registrations(root):
+    proof = sync_proof.rehearse()
+    return dict(harnesses=len(proof["verified"]), links=proof["repaired_links"],
+                repairs=len(proof["repairs"]), conflict_preserved=proof["preserved"])
+
+
+def recovery(root):
+    proof = restart_proof.rehearse(root)
+    return {key: proof[key] for key in ("pending_at_crash", "acknowledged", "launches", "accepted",
+                                        "duplicate_accepted", "stopped")}
+
+
+SCENARIOS = {
+    "conformance": audit, "intake": intake, "admission": admission, "handoff": handoff,
+    "cancellation": cancellation, "hygiene": hygiene, "registrations": registrations,
+    "restart": recovery, "rollback": rollback_fixture.rehearse,
+}
+
+
+def evaluate():
+    results = {}
+    for name, scenario in SCENARIOS.items():
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                evidence = scenario(Path(temp).resolve())
+            results[name] = dict(passed=True, evidence=evidence)
+        except Exception as exc:
+            # Finish every independent scenario and keep failures machine-readable.
+            results[name] = dict(passed=False, error=type(exc).__name__, reason=str(exc),
+                                 evidence=getattr(exc, "evidence", None))
+    return dict(mode="offline", passed=sum(row["passed"] for row in results.values()),
+                total=len(results), scenarios=results)
+
+
+def main():
+    report = evaluate()
+    print(json.dumps(report, indent=2, allow_nan=False))
+    return 0 if report["total"] and report["passed"] == report["total"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

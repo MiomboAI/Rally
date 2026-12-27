@@ -1,0 +1,14 @@
+{
+  "observed_at": 100,
+  "pools": {
+    "pool-a": {
+      "status": "ok",
+      "windows": [{"pct_remaining": 40, "resets_at": 200, "status": "ok"}],
+      "harness": "codex",
+      "model": "example",
+      "auth_verified": true,
+      "model_verified": true,
+      "slots": 1
+    }
+  }
+}

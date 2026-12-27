@@ -1,0 +1,7 @@
+[Scope]
+MemoryAccounting=yes
+MemoryHigh={high}M
+MemoryMax={mib}M
+CPUWeight=75
+TasksMax=256
+OOMPolicy=kill

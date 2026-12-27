@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Coordinator macOS LaunchAgent: tick the watchdog every minute.
+     For a macOS desk only. Never schedule this on a worker.
+     Replace /Users/operator with the desk
+     account's home, save as
+     ~/Library/LaunchAgents/dev.example.dispatcher-watchdog.plist, then:
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.example.dispatcher-watchdog.plist
+     RunAtLoad covers the first tick after login; StartInterval keeps
+     ticking. A tick on a healthy dispatcher is a verified no-op.
+     launchd agents run only while the user is logged in; a logged-out
+     or asleep Mac ticks on next login/wake, never before. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.example.dispatcher-watchdog</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>-I</string>
+    <string>/Users/operator/workspace/rally/tools/dispatch.py</string>
+    <string>--config</string>
+    <string>/Users/operator/workspace/rally/dispatcher.json</string>
+    <string>watchdog</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/operator/workspace/rally</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/operator/workspace/rally/dispatcher-watchdog.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/operator/workspace/rally/dispatcher-watchdog.log</string>
+</dict>
+</plist>

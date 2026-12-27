@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Rally · Fleet overview</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/terminal.css">
+  <link rel="icon" href="/rally.svg" type="image/svg+xml">
+  <script src="/terminal.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="frame bar">
+      <a href="#overview" class="brand" aria-label="Rally overview">
+        <img class="swift day" src="/rally.svg" alt=""><img class="swift night" src="/rally-dark.svg" alt="">
+        <img class="wordmark day" src="/rally-wordmark.svg" alt="Rally">
+        <img class="wordmark night" src="/rally-wordmark-dark.svg" alt="Rally">
+      </a>
+      <nav aria-label="Dashboard">
+        <a href="#overview" data-icon="overview">Overview</a>
+        <a href="#machines" data-icon="machine">Machines</a>
+        <a href="#workflows" data-icon="flow">Workflows</a>
+        <a href="#tasks" data-icon="tasks">Tasks</a>
+      </nav>
+      <div class="right">
+        <span id="mode" class="mode">Connecting</span>
+        <button type="button" id="theme" class="icon-btn" title="Switch theme" aria-label="Switch theme"></button>
+      </div>
+    </div>
+  </header>
+  <main class="frame">
+    <div class="title-row">
+      <h1>Fleet overview</h1>
+      <div class="updates">
+        <span id="updated" role="status">Fetching fleet data…</span>
+        <button id="pause" class="control" type="button" aria-label="Pause updates" title="Pause updates" data-icon="pause"></button>
+        <button id="refresh" class="control" type="button" data-icon="refresh">Refresh</button>
+      </div>
+    </div>
+    <div id="error" role="alert" hidden></div>
+    <div id="coverage"></div>
+    <div id="loading" class="empty">Reading worker capacity and tasks…</div>
+    <section id="stats" aria-label="Fleet summary"></section>
+    <div id="panels"></div>
+    <section id="activity" class="panel" hidden>
+      <div class="activity-head">
+        <h2 id="activity-title">Task activity</h2>
+        <div class="actions">
+          <label class="search" data-icon="search">
+            <input id="search" type="search" placeholder="Search tasks" aria-label="Search tasks" autocomplete="off">
+          </label>
+          <button id="filters" data-icon="filter" class="control" aria-expanded="false" aria-controls="options">Filters</button>
+          <div class="segment" aria-label="Task history">
+            <button data-history="active" aria-pressed="true">Active</button>
+            <button data-history="all" aria-pressed="false">All</button>
+          </div>
+        </div>
+      </div>
+      <div id="options" hidden>
+        <label>State<select id="state"></select></label>
+        <label>Worker<select id="worker"></select></label>
+        <label>Workflow<select id="workflow"></select></label>
+        <label>Orchestrator<select id="agent"></select></label>
+        <label>Parent task<select id="parent-filter"></select></label>
+        <button class="text-btn" data-action="clear">Clear filters</button>
+      </div>
+      <div id="archive" class="pager" hidden>
+        <span id="history-note" role="status"></span>
+        <div class="inline">
+          <button id="history-refresh" class="control">Refresh history</button>
+          <button id="older" class="control" hidden>Load older</button>
+        </div>
+      </div>
+      <button id="lookup" class="text-btn" hidden>Look up this task ID</button>
+      <div id="table"></div>
+    </section>
+    <footer><span data-icon="shield">Rally dashboard · Task terminals</span><span id="frequency"></span></footer>
+  </main>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <div class="drawer-head">
+      <h2 id="detail-title">Details</h2>
+      <button autofocus id="close" class="icon-btn" aria-label="Close details" data-icon="close"></button>
+    </div>
+    <div id="detail-content"></div>
+  </dialog>
+  <dialog id="terminal" aria-labelledby="term-title" aria-describedby="term-label">
+    <header class="term-head">
+      <span class="term-symbol" data-icon="terminal"></span>
+      <div class="term-info">
+        <h2 id="term-title" class="ellipsis">Task terminal</h2>
+        <div id="term-label" class="mono ellipsis"></div>
+      </div>
+      <button id="term-copy" class="icon-btn" data-icon="copy" title="Copy selection or visible screen" aria-label="Copy selection or visible screen" disabled></button>
+      <button id="term-expand" class="icon-btn" data-icon="expand" aria-label="Expand terminal" title="Expand terminal" aria-pressed="false"></button>
+      <button id="term-close" class="icon-btn" data-icon="close" title="Detach terminal" aria-label="Close terminal" autofocus></button>
+    </header>
+    <div class="term-stage">
+      <div id="term-screen"></div>
+      <div id="term-loading">Attaching to session…</div>
+      <button id="term-bottom" hidden>Jump to live ↓</button>
+    </div>
+    <div id="term-problem" hidden>
+      <span id="term-error" role="alert"></span>
+      <button id="term-reconnect" data-icon="refresh">Reconnect</button>
+    </div>
+    <div class="term-keys" role="group" aria-label="Terminal keys">
+      <button data-key="Escape">Esc</button>
+      <button data-key="Tab">Tab</button>
+      <button data-key="Interrupt" aria-label="Send Control C">Ctrl C</button>
+      <button data-key="Left" aria-label="Left">←</button>
+      <button data-key="Up" aria-label="Up">↑</button>
+      <button data-key="Down" aria-label="Down">↓</button>
+      <button data-key="Right" aria-label="Right">→</button>
+      <button data-key="Enter" aria-label="Enter">↵</button>
+    </div>
+    <div class="term-status">
+      <span class="inline"><span class="dot"></span><span id="term-state" role="status"></span></span>
+      <span id="term-note" role="status"></span>
+      <span id="term-size" class="mono"></span>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,49 @@
+{
+  "desk_root": "/home/operator/workspace/rally",
+  "desk_name": "coordinator",
+  "state": "/home/operator/workspace/rally/.dispatcher",
+  "interval": 15,
+  "pool_cache": "/home/operator/workspace/meter.json",
+  "lane_record": [
+    "python3",
+    "-I",
+    "/home/operator/workspace/private/lane_record.py"
+  ],
+  "nodes": {
+    "node-a": {
+      "role": "worker",
+      "os": "Linux",
+      "helper": [
+        "/opt/example/guarded-query",
+        "node-a"
+      ],
+      "protocol": "argv",
+      "launch_helper": [
+        "/opt/example/guarded-launch",
+        "node-a"
+      ],
+      "worker": "/home/operator/projects/rally/Rally/tools/dispatcher/worker.py",
+      "launcher": "/home/operator/.local/share/rally-tools/releases/example/fh-run",
+      "light_only": true,
+      "deny": [
+        "compile"
+      ],
+      "slots": 2,
+      "reserve_mib": 1024,
+      "max_mib": 2048,
+      "max_load": 4,
+      "ttl": 90,
+      "pool": "pool-a",
+      "capabilities": {
+        "codex": "codex",
+        "git": "git"
+      },
+      "filesystem": {
+        "native": [],
+        "mounts": {}
+      },
+      "sync": {}
+    }
+  },
+  "default_project": "sample"
+}
