@@ -90,6 +90,7 @@ cannot lower the requested settings. Local development stays independent.
 | Use Rally from an orchestrator or harness | [Instructions](docs/instructions.md) |
 | Send orders, recover a receipt and retrieve results | [Commands](docs/requests.md) |
 | View activity or open a running task’s terminal | [Dashboard](docs/dashboard.md) |
+| Compare tools, skills and MCP servers or review changes | [Fleet inventory](docs/inventory.md) |
 | Delegate and track related orders across workers | [Agent workflows](docs/orchestration.md) |
 | Set per-task memory and diagnose capacity | [Resources](docs/resources.md) |
 | Understand placement, trust and recovery | [Architecture](docs/architecture.md) |

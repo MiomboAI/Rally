@@ -76,7 +76,7 @@ function observation(state,row) {
 }
 const staleNotice = row => row.stale_at
   ? `<p class="notice">Last reported ${esc(stamp(row.stale_at))}. Waiting for a fresh update.</p>` : "";
-const labels = {overview:"Fleet overview",machines:"Machines",workflows:"Workflows",tasks:"Tasks"};
+const labels = {overview:"Fleet overview",machines:"Machines",workflows:"Workflows",tasks:"Tasks",inventory:"Fleet inventory",changes:"Changes"};
 const controls = ["state","worker","workflow","agent","parent-filter"];
 const limit = 20;
 let view, fleet, page = 0, historyMode = false, paused = false, pending = false, timer, selection;
@@ -361,7 +361,7 @@ function render() {
   document.title = "Rally · "+labels[view];
   document.querySelectorAll("nav a").forEach(a=>a.hash==="#"+view ?
       a.setAttribute("aria-current","page") : a.removeAttribute("aria-current"));
-  if (!fleet) return;
+  if (!fleet || inventory.active()) return;
   const all = Object.entries(fleet.machines);
   const workers = all.filter(([,m])=>role(m)==="Worker");
   const active = fleet.tasks.filter(isActive);
@@ -409,20 +409,24 @@ function filtersVisible(visible) {
 function navigate(label, initial={}) {
   if ($("terminal").open) $("terminal").close();
   if ($("detail").open) $("detail").close();
+  const leavingInventory = inventory.active();
   view = Object.hasOwn(labels,label)?label:"overview";
+  inventory.visit(view);
   if (location.hash!=="#"+view) history.pushState(null,"","#"+view);
   filters = initial;
   search = "";
   page = 0;
   filtersVisible(Object.keys(initial).length>0 || view==="tasks");
   render();
+  if (inventory.active()) clearTimeout(timer);
+  else if (leavingInventory && (!paused || !fleet)) refresh();
   window.scrollTo(0,0);
 }
 
 function schedule() {
   clearTimeout(timer);
   const polling = fleet?.refreshing?.length && $("error").hidden;
-  if (!document.hidden && (!paused || polling)) {
+  if (!inventory.active() && !document.hidden && (!paused || polling)) {
     timer = setTimeout(()=>refresh(paused && polling),polling ? 1000 : (fleet?.interval||10)*1000);
   }
 }
@@ -459,7 +463,7 @@ async function readHistory(older=false) {
   }
 }
 async function refresh(collect=false) {
-  if (pending) return;
+  if (pending || inventory.active()) return;
   pending = true;
   clearTimeout(timer);
   $("refresh").disabled = true;
@@ -481,6 +485,7 @@ async function refresh(collect=false) {
     }
   } catch {
     fleet = previous;
+    if (inventory.active()) return;
     $("loading").hidden = true;
     $("mode").className = "mode caution";
     $("mode").textContent = "Refresh failed";
@@ -508,6 +513,7 @@ function theme(mode) {
   $("theme").title = mode==="dark"?"Use light theme":"Use dark theme";
   try { localStorage.setItem("rally-theme",mode); } catch {}
 }
+const inventory = inventoryPage();
 document.querySelectorAll("[data-icon]").forEach(el=>el.insertAdjacentHTML("afterbegin",icon(el.dataset.icon)));
 let initialTheme;
 try { initialTheme = localStorage.getItem("rally-theme"); } catch {}

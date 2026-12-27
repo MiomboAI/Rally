@@ -37,6 +37,7 @@ _ALLOWED = {
     "tools/dispatcher/setup_cli.py": "codex",
     "tests/test_collector.py": "codex chatgpt",
     "docs/collector.md": "codex chatgpt",
+    "tools/dispatcher/inventory_discovery.py": "codex claude gemini kimi antigravity agy",
     "tools/dispatcher/instructions.py": "claude codex",  # skill discovery roots
     "docs/instructions.md": "claude codex",
     "docs/peers.md": "codex",

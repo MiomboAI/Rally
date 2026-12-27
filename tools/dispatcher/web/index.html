@@ -6,8 +6,10 @@
   <title>Rally · Fleet overview</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/terminal.css">
+  <link rel="stylesheet" href="/inventory.css">
   <link rel="icon" href="/rally.svg" type="image/svg+xml">
   <script src="/terminal.js" defer></script>
+  <script src="/inventory.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -23,6 +25,8 @@
         <a href="#machines" data-icon="machine">Machines</a>
         <a href="#workflows" data-icon="flow">Workflows</a>
         <a href="#tasks" data-icon="tasks">Tasks</a>
+        <a href="#inventory" data-icon="layers">Inventory</a>
+        <a href="#changes" data-icon="clock">Changes</a>
       </nav>
       <div class="right">
         <span id="mode" class="mode">Connecting</span>
@@ -32,13 +36,41 @@
   </header>
   <main class="frame">
     <div class="title-row">
-      <h1>Fleet overview</h1>
-      <div class="updates">
+      <div><h1>Fleet overview</h1><div id="inv-summary" class="inline note" hidden></div></div>
+      <div id="inv-controls" class="inline" hidden>
+        <button class="control" id="inv-reset" hidden>Reset demo</button>
+        <button class="control" id="inv-refresh" data-icon="refresh" aria-label="Refresh inventory">Refresh</button>
+        <button class="control inv-primary" id="inv-review" hidden>Review</button>
+      </div>
+      <div class="updates" id="monitor-controls">
         <span id="updated" role="status">Fetching fleet data…</span>
         <button id="pause" class="control" type="button" aria-label="Pause updates" title="Pause updates" data-icon="pause"></button>
         <button id="refresh" class="control" type="button" data-icon="refresh">Refresh</button>
       </div>
     </div>
+    <div id="inv" hidden>
+      <div id="inv-error" class="notice" role="alert" hidden></div>
+      <div id="inv-progress" class="notice" role="status" hidden></div>
+      <div id="inv-output"></div>
+      <div id="inv-issues"></div>
+      <div id="inv-panel" class="panel" hidden>
+        <div class="activity-head">
+          <div id="inv-tabs" class="segment" aria-label="Inventory category"></div>
+          <div class="actions">
+            <label class="search" data-icon="search">
+              <input id="inv-search" type="search" aria-label="Search inventory" autocomplete="off">
+            </label>
+            <select id="inv-host" aria-label="Select machine"></select>
+            <select id="inv-engine" aria-label="Select harness"></select>
+            <select id="inv-filter" aria-label="Select state"></select>
+          </div>
+        </div>
+        <div id="inv-grid"></div>
+        <div id="inv-legend" class="inv-legend"></div>
+      </div>
+      <footer><span id="inv-tip"></span></footer>
+    </div>
+    <div id="monitor">
     <div id="error" role="alert" hidden></div>
     <div id="coverage"></div>
     <div id="loading" class="empty">Reading worker capacity and tasks…</div>
@@ -77,7 +109,9 @@
       <div id="table"></div>
     </section>
     <footer><span data-icon="shield">Rally dashboard · Task terminals</span><span id="frequency"></span></footer>
+    </div>
   </main>
+  <dialog id="inv-drawer" aria-labelledby="inv-detail-title"></dialog>
   <dialog id="detail" aria-labelledby="detail-title">
     <div class="drawer-head">
       <h2 id="detail-title">Details</h2>
