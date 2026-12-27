@@ -187,6 +187,7 @@ class Destination:
         self.routes = routes
         self.wake = threading.Event()
         self.inputs = threading.Lock()
+        self.inventory_lock = threading.Lock()
         self.report = {}
         self.intake_config = dict(config, nodes={k: {} for k in config["members"]})
 
@@ -228,6 +229,9 @@ class Destination:
         project = request.get("project", "")
         if not isinstance(project, str) or project and not mailbox.SLUG.fullmatch(project):
             return dict(error="invalid project context")
+        if body.get("action") in ("inventory", "inventory-change"):
+            from . import inventory_service
+            return inventory_service.respond(self, source, key, body, project)
         store = Store(self.db)
         with closing(store.db):
             action = body.get("action")

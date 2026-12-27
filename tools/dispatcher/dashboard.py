@@ -12,13 +12,16 @@ import threading
 import time
 import uuid
 
-from . import client, dashboard_activity, dashboard_live, dashboard_serve, dashboard_terminal, mailbox, mesh, terminal
+from . import (client, dashboard_activity, dashboard_inventory, dashboard_live, dashboard_serve,
+               dashboard_terminal, mailbox, mesh, terminal)
 
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {"/": ("index.html", "text/html"), "/styles.css": ("styles.css", "text/css"),
           "/terminal.js": ("terminal.js", "text/javascript"), "/app.js": ("app.js", "text/javascript")}
 ASSETS.update({
+    "/inventory.js": ("inventory.js", "text/javascript"),
+    "/inventory.css": ("inventory.css", "text/css"),
     "/terminal.css": ("terminal.css", "text/css"),
     "/ghostty-web.js": ("vendor/ghostty-web.js", "text/javascript"),
     "/ghostty-vt.wasm": ("vendor/ghostty-vt.wasm.b64", "application/wasm"),
@@ -189,15 +192,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         def error(code, message):
             self.reply(code, "application/json", json.dumps(dict(error=message)).encode())
-        if self.path != "/api/terminal":
-            return error(405, "Only terminal requests accept input.")
+        if self.path not in ("/api/terminal", "/api/inventory"):
+            return error(405, "Unsupported operation.")
         if not dashboard_terminal.authorized(self.server, self.headers):
             return error(403, "Open the private HTTPS dashboard as the dashboard host’s Tailscale owner.")
         lengths = self.headers.get_all("Content-Length", [])
         if ("Transfer-Encoding" in self.headers or self.headers.get_all("Content-Type") != ["application/json"]
                 or len(lengths) != 1 or len(lengths[0]) > 5 or not lengths[0].isascii()
                 or not lengths[0].isdigit() or not 0 < int(lengths[0]) <= 25600):
-            return error(400, "Expected a bounded JSON terminal request.")
+            return error(400, "Expected a bounded JSON request.")
         try:
             self.connection.settimeout(5)
             raw = self.rfile.read(int(lengths[0]))
@@ -205,7 +208,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             data = json.loads(raw.decode())
         except (OSError, ValueError, RecursionError):
-            return error(400, "Invalid terminal request.")
+            return error(400, "Invalid JSON request.")
+        if self.path == "/api/inventory":
+            if self.server.snapshots.config is None:
+                return error(405, "The demo only changes browser data.")
+            try:
+                result = dashboard_inventory.apply(self.server.snapshots, data)
+            except (AttributeError, *mesh.ERRORS):
+                return error(409, "Change unconfirmed. Check inventory and Changes before retrying.")
+            return self.reply(200, "application/json", json.dumps(result).encode())
         try:
             result = self.server.bridge.exchange(data)
         except terminal.Unavailable as exc:
@@ -230,6 +241,17 @@ class Handler(BaseHTTPRequestHandler):
             if content == "application/wasm":
                 raw = base64.b64decode(raw)
             return self.reply(200, content, raw)
+        if self.path == "/api/inventory":
+            viewer = dashboard_terminal.viewer(self.server, self.headers)
+            if (dashboard_terminal.single(self.headers, "X-Rally-Dashboard") != "1"
+                    or (not viewer and not self.server.inventory_local)):
+                return self.reply(403, "application/json", b'{"error":"Open the private dashboard as its owner."}')
+            try:
+                data = dashboard_inventory.snapshot(self.server.snapshots, viewer)
+                raw = json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
+            except (AttributeError, *mesh.ERRORS):
+                return self.reply(503, "application/json", b'{"error":"Inventory refresh failed."}')
+            return self.reply(200, "application/json", raw)
         if self.path not in ("/api/active", "/api/all"):
             return self.reply(404, "text/plain")
         if self.headers.get("X-Rally-Dashboard") != "1":
@@ -265,6 +287,7 @@ def server(port, snapshots):
         hosts.update((address, "localhost"))
     http.origins = {host: "http://" + host for host in hosts}
     http.snapshots, http.operator = snapshots, None
+    http.inventory_local = False
     http.bridge = dashboard_terminal.Bridge(snapshots)
     return http
 
@@ -275,6 +298,7 @@ def run(config, *, port, interval, wait, local=False, https_port=None):
         mode = "demo" if config is None else "read-only"
         try:
             if local or config is None:
+                http.inventory_local = local
                 print(f"Rally dashboard ({mode})  http://{host}:{port}/", flush=True)
                 http.serve_forever()
                 return

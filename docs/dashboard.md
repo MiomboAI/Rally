@@ -44,6 +44,14 @@ requires the peer network. The loopback port defaults to 8765. Pass
 Use `--demo` to try the controls with synthetic tasks and a simulated
 terminal. It needs no roster and sends no keys to real workers.
 
+## Inventory and changes
+
+Open **Inventory** to compare capabilities, skills and MCP server
+registrations. **Changes** lists recent results from responding workers.
+Try both in the demo. Live access requires a separate `inventory_hosts`
+entry on each worker. See [Fleet inventory](inventory.md) for read-only
+access, private catalogs and how to review a change before applying it.
+
 ## Follow activity
 
 - The active view shows workers as they respond. **Checking** means a

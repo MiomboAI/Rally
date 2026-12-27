@@ -42,7 +42,7 @@ def validate_registry(config):
             or not all(mailbox.SLUG.fullmatch(k) and isinstance(v, str) and v for k, v in members.items())
             or len(set(members.values())) != len(members)):
         raise ValueError("Rally needs distinct fleet names and stable device IDs")
-    for field in ("workers", "terminal_hosts"):
+    for field in ("workers", "terminal_hosts", "inventory_hosts"):
         if field not in config:
             continue
         workers = config[field]

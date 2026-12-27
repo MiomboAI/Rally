@@ -77,7 +77,42 @@ def read_registry(path, table):
     return data
 
 
-def skills(home, spec, issues, missing, prefix):
+def _optional_entries(home):
+    """Missing or unreadable receipts grant no exceptions to the required view."""
+    import sqlite3
+    from . import inventory_store
+
+    try:
+        return inventory_store.owners(home)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        return {}
+
+
+def _optional_skill(home, fd, name, owned):
+    """Verify the exact installed link and its current local skill marker."""
+    from . import inventory_links
+
+    try:
+        digest, source = inventory_links.inspect_link(fd, name)
+        if digest != owned or not source:
+            return False
+        item = dict(kind="skill", source=str(Path(source).relative_to(home)))
+        inventory_links.source_info(home, item)
+        return True
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def _optional_server(server, owned):
+    from . import inventory_mcp
+
+    try:
+        return isinstance(server, dict) and inventory_mcp.digest(server) == owned
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return False
+
+
+def skills(home, spec, issues, missing, prefix, optional):
     """Inspect declared containers only. Unrecognized children remain visible for review."""
     target = relative(spec["directory"])
     entries, metadata = spec["entries"], spec.get("metadata", [])
@@ -104,6 +139,9 @@ def skills(home, spec, issues, missing, prefix):
         with directory(home, parent) as fd:
             actual = set(os.listdir(fd))
             for item in sorted(actual - names):
+                owned = optional.get((str(parent), item))
+                if owned and _optional_skill(home, fd, item, owned):
+                    continue
                 issues.append("unexpected " + prefix + str((parent / item).relative_to(target)))
             for item in sorted(names):
                 child = parent / item
@@ -124,7 +162,7 @@ def skills(home, spec, issues, missing, prefix):
                         issues.append("conflict " + action)
 
 
-def mcp(home, spec, issues, missing):
+def mcp(home, spec, issues, missing, optional):
     target = relative(spec["registry"])
     table = identifier(spec["table"])
     names = spec["names"]
@@ -167,6 +205,9 @@ def mcp(home, spec, issues, missing):
             except ValueError:
                 label = "<invalid name>"
             if name not in expected:
+                owned = optional.get((str(target), name))
+                if owned and label == name and _optional_server(actual[name], owned):
+                    continue
                 issues.append("unexpected server/" + label)
             elif name not in actual:
                 issues.append("missing in shared registry server/" + label)
@@ -177,6 +218,7 @@ def mcp(home, spec, issues, missing):
 def inventory(home, declarations):
     """Report additions separately. Invalid or overlapping views cannot authorize a write."""
     reports, plans, owners = {}, {}, {}
+    optional = _optional_entries(home) if declarations else {}
     for harness, view in declarations.items():
         issues, missing = [], {}
         reports[harness] = dict(at=time.time(), declaration=fingerprint(view), issues=issues, missing=[])
@@ -195,8 +237,8 @@ def inventory(home, declarations):
                     reports[other]["issues"].append("conflicting declarations")
             for index, spec in enumerate(roots):
                 prefix = "skill/" if len(roots) == 1 else f"skill/{index}/"
-                skills(home, spec, issues, missing, prefix)
-            mcp(home, view["mcp"], issues, missing)
+                skills(home, spec, issues, missing, prefix, optional)
+            mcp(home, view["mcp"], issues, missing, optional)
         except (OSError, KeyError, TypeError, ValueError, RuntimeError, ImportError):
             issues.append("invalid declaration, source or registration")
         reports[harness]["missing"] = sorted(missing)
