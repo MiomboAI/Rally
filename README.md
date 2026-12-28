@@ -12,7 +12,7 @@
 <p align="center">
   <strong>Run coding agents across your machines.</strong><br>
   Give Rally a task. It finds a machine on your private Tailscale network to run it,<br>
-  from your desktop to a server in your home lab.
+  from your desktop to a server in&nbsp;your&nbsp;home&nbsp;lab.
 </p>
 
 <p align="center">
@@ -22,20 +22,21 @@
 </p>
 
 <p align="center">
-  <a href="https://miombo.com/rally/#dashboard">Dashboard&nbsp;tour</a> &nbsp;·&nbsp;
-  <a href="#try-rally-in-a-minute">Local&nbsp;demo</a> &nbsp;·&nbsp;
+  <a href="https://miombo.com/rally/#dashboard">Tour</a> &nbsp;·&nbsp;
+  <a href="#try-rally-in-a-minute">Demo</a> &nbsp;·&nbsp;
   <a href="docs/peers.md#connect-two-machines">Setup</a> &nbsp;·&nbsp;
-  <a href="docs/requests.md">CLI&nbsp;guide</a> &nbsp;·&nbsp;
+  <a href="docs/requests.md">CLI</a> &nbsp;·&nbsp;
   <a href="https://miombo.com/rally/">Website</a>
 </p>
 
 ## You choose the work. Rally picks the machine.
 
-Ask for a code review while your laptop runs tests.
+Ask for a review of your payment code while your laptop runs tests.
 
 ```sh
-rally submit --project shop --scope read-only \
-  --task "Can a payment retry charge a customer twice?"
+rally submit --project shop \
+  --scope read-only \
+  --task "Can a retry charge twice?"
 ```
 
 Rally checks which machines have the project, tools and model you need,
@@ -62,6 +63,8 @@ tasks need you. Open **Workflows** to trace one job across machines.
 
 <a href="https://miombo.com/rally/#dashboard">
   <picture>
+    <source media="(max-width: 560px) and (prefers-color-scheme: dark)" srcset="https://miombo.com/rally/dashboard/pocket-dark.png?v=2">
+    <source media="(max-width: 560px)" srcset="https://miombo.com/rally/dashboard/pocket-light.png?v=2">
     <source media="(prefers-color-scheme: dark)" srcset="https://miombo.com/rally/dashboard/fleet-dark.png?v=2">
     <img src="https://miombo.com/rally/dashboard/fleet-light.png?v=2" alt="Rally demo dashboard showing five workers online, twelve tasks running and two needing attention. Open the dashboard tour.">
   </picture>
