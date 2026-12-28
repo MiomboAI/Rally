@@ -10,8 +10,9 @@
 </h1>
 
 <p align="center">
-  <strong>Run coding agents on the machines you already own.</strong><br>
-  Once your desktop accepts a task, you can close your laptop and pick up the result later.
+  <strong>Run coding agents across your machines.</strong><br>
+  Give Rally a task. It finds a machine on your private Tailscale network to run it,<br>
+  from your desktop to a server in your home lab.
 </p>
 
 <p align="center">
@@ -21,36 +22,79 @@
 </p>
 
 <p align="center">
-  <a href="#try-rally-in-a-minute">Demo</a> &nbsp;·&nbsp;
+  <a href="https://miombo.com/rally/#dashboard">Dashboard&nbsp;tour</a> &nbsp;·&nbsp;
+  <a href="#try-rally-in-a-minute">Local&nbsp;demo</a> &nbsp;·&nbsp;
   <a href="docs/peers.md#connect-two-machines">Setup</a> &nbsp;·&nbsp;
   <a href="docs/requests.md">CLI&nbsp;guide</a> &nbsp;·&nbsp;
   <a href="https://miombo.com/rally/">Website</a>
 </p>
 
-## How it works
+## You choose the work. Rally picks the machine.
 
-Rally connects your computers over a private Tailscale network. Any enrolled
-machine can send a task directly to a Linux or [macOS](docs/native-macos.md)
-**worker**. The worker runs the agent using its own checkout and provider
-login. No central scheduler or dashboard is required.
+Ask for a code review while your laptop runs tests.
 
-1. **Find a machine with room.** Name a worker with `--target` or let Rally
-   compare project availability, CPU load, memory and provider quota.
-   [Preview placement](docs/requests.md#check-an-order-before-submitting)
-   with `rally preflight` before sending the brief.
-2. **Keep your model and effort.** The worker checks your requested
-   [tool and settings](tools/dispatcher/README.md#execution-settings)
-   before launch. If the model’s quota runs out, your task waits and
-   `rally status` explains why.
-3. **Follow the work from any peer.** Once the worker accepts a task, use
-   its ID to track progress in the CLI or [private dashboard](docs/dashboard.md).
-   Collect a finished review on the machine that requested it.
+```sh
+rally submit --project shop --scope read-only \
+  --task "Can a payment retry charge a customer twice?"
+```
+
+Rally checks which machines have the project, tools and model you need,
+then compares load, memory and provider quota to find the best fit.
+
+Your laptop sends the task directly to the selected Linux or
+[macOS](docs/native-macos.md) worker. The agent uses that machine’s
+checkout and login. Any enrolled machine can send work without a
+central scheduler or an open dashboard.
+
+## Manage skills and MCP servers across your tailnet.
+
+Open [Inventory](docs/inventory.md) to compare machines side by side.
+See which coding tools have your code review skill and where the
+documentation MCP server is missing. On workers that allow changes,
+review the machines and tools you’ve selected before you install,
+update or remove anything. **Changes** shows each worker’s result.
+
+## See your active coding sessions in one place.
+
+The [dashboard](docs/dashboard.md) refreshes automatically as workers
+report in. See which agents are running, where they landed and which
+tasks need you. Open **Workflows** to trace one job across machines.
+
+<a href="https://miombo.com/rally/#dashboard">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://miombo.com/rally/dashboard/fleet-dark.png?v=2">
+    <img src="https://miombo.com/rally/dashboard/fleet-light.png?v=2" alt="Rally demo dashboard showing five workers online, twelve tasks running and two needing attention. Open the dashboard tour.">
+  </picture>
+</a>
+
+**Why is a review waiting when `home-pc-1` has three free slots?**
+In the demo above, the machine has room but its provider quota has run out.
+Filter **Tasks** by **Queued** to see what’s blocking a task and its next
+retry time, if available. Open **Machines** to check memory, load and quota
+resets.
+
+## Take over from your browser.
+
+When an agent needs direction, choose **Open terminal** on an authorized
+running task. Read the output and type directly into the session, even
+from your phone. Close the terminal and the agent keeps working.
+
+**Your dashboard stays on your tailnet.** Run `rally dashboard` on any
+enrolled machine. Tailscale Serve gives you a private HTTPS address.
+Your access rules decide who can visit. Rally never creates a public link.
+Shared views leave out private briefs, input files and results.
+
+[Inventory](docs/inventory.md#enable-a-dashboard-host) and
+[terminal access](docs/dashboard.md#choose-trusted-dashboard-hosts) are
+off by default. Each worker grants them separately. On the private HTTPS
+dashboard, both require the Tailscale login that owns the host.
+Use `rally dashboard --local` for a read-only view on this computer.
 
 ## Try Rally in a minute
 
-Use Git and Python 3.11 or later on Linux or macOS. The demo runs on
-loopback with simulated tasks and a terminal you can type into. It needs
-no Tailscale connection, provider account or package installation.
+Try the dashboard on one computer with Git and Python 3.11 or later on
+Linux or macOS. Everything runs locally with simulated data. You don’t
+need Tailscale, a provider account or a package installation.
 
 ```sh
 git clone https://github.com/MiomboAI/Rally.git
@@ -58,7 +102,9 @@ cd Rally
 tools/rally dashboard --demo --port 0
 ```
 
-Open the printed URL. Press Ctrl+C to stop the demo.
+Open the printed URL. Follow the blocked task in `release-review`, type
+into a running task’s simulated terminal or try installing a skill.
+Press Ctrl+C to stop the demo.
 
 ## Install the CLI
 
@@ -90,20 +136,22 @@ login and its quota windows with `--active-login`. Use `--dedicated` for
 one task at a time on a dedicated account or supply an external meter for
 measured concurrency limits.
 
-On the laptop, replace `node-a` and `sample` with your worker and project.
-Check whether the worker can accept the review before sending it.
+On the laptop, replace `shop` with your project name.
+[Check which workers qualify](docs/requests.md#check-an-order-before-submitting)
+without sending a task.
 
 ```sh
 rally doctor --live
 rally load --human
-rally preflight --project sample --target node-a --scope read-only --human
+rally preflight --project shop --scope read-only --human
 ```
 
-When the worker is ready, submit the task. This uses the worker’s provider account.
+When a worker is ready, submit your question. Rally picks the machine
+and uses that worker’s provider account.
 
 ```sh
-rally submit --project sample --target node-a --scope read-only \
-  --task "Read the README and list any missing installation steps."
+rally submit --project shop --scope read-only \
+  --task "Can a payment retry charge a customer twice?"
 ```
 
 Keep the request ID. On acceptance the worker returns an `id` for the
@@ -125,13 +173,14 @@ Omit `--human` for JSON.
 
 ### Adapt the example
 
-- Omit `--target` for automatic placement. Before the first reservation,
-  Rally can [move a queued group](docs/requests.md#receipts-and-retries)
-  to a free worker. Named targets stay put.
-- Add `--agents 6` for six independent reviews on one worker. Each review
+- Add `--target desktop-1` to keep the review on a specific worker.
+  Otherwise Rally can [move a queued group](docs/requests.md#receipts-and-retries)
+  to a free worker before the first reservation.
+- Add `--agents 3` for three independent reviews on one worker. Each review
   gets its own workspace, task ID and result.
-- Set `--model` and `--effort` for exact requirements. By default Rally picks
-  the tool’s best known model and maximum effort.
+- Set [`--model` and `--effort`](tools/dispatcher/README.md#execution-settings)
+  for exact requirements. By default Rally picks the tool’s best known
+  model and maximum effort.
 - If your queued task needs a repository name, correct it from the sender
   with [`rally amend TASK_ID --repo NAME`](docs/requests.md#correct-a-queued-task).
 
@@ -184,14 +233,8 @@ Run `tools/rally instructions --guide` to supply portable guidance to an
 orchestrator or use the [Rally skill](tools/skills/rally/SKILL.md).
 See [integration options](docs/instructions.md) for read-only diagnostics.
 
-Run `tools/rally dashboard` and open the private HTTPS URL printed by
-Tailscale Serve. The [dashboard](docs/dashboard.md) shows fleet activity.
-Linux and enrolled macOS workers can let a trusted dashboard host display and
-interact with a running task. Use `--local` for metadata on loopback or
-`--demo` for simulated activity and terminals without a roster.
-
 An [external agent](docs/orchestration.md) can use the ordinary CLI to
-group and track related tasks. Neither feature requires a new fleet role.
+group and track related tasks without a new fleet role.
 
 ## Optional add-ons
 
