@@ -1,5 +1,7 @@
 <h1 align="center">
   <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://miombo.com/brand/emblems/rally-dark.svg">
+    <source media="(prefers-reduced-motion: reduce)" srcset="https://miombo.com/brand/emblems/rally.svg">
     <source media="(prefers-color-scheme: dark)" srcset="https://miombo.com/brand/emblems/rally-dark-draw.svg">
     <img src="https://miombo.com/brand/emblems/rally-draw.svg" alt="" width="76" align="middle">
   </picture>
