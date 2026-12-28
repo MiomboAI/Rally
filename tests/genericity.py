@@ -160,7 +160,13 @@ def issues(name, content, terms=()):
     if reusable and _INSTANT.search(text):
         problems.append("fixed date or epoch in tooling or teaching material")
     if name == "README.md":
-        text = text.replace("git clone https://github.com/MiomboAI/Rally.git", "")
+        # Only the public clone, CI status image and its workflow link.
+        workflow = "MiomboAI/Rally/actions/workflows/conformance-tools.yml"
+        status = "MiomboAI/Rally/conformance-tools.yml?branch=main"
+        for reference in ("git clone https://github.com/MiomboAI/Rally.git",
+                          f'href="https://github.com/{workflow}"',
+                          f'src="https://img.shields.io/github/actions/workflow/status/{status}&amp;'):
+            text = text.replace(reference, "")
     if set(word.lower() for word in _VENDOR.findall(text)) - set(_ALLOWED.get(name, "").split()):
         problems.append("undeclared product vocabulary")
     return problems
