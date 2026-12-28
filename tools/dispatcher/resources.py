@@ -1,0 +1,111 @@
+"""Optional host telemetry and placement preferences. No host or provider identities."""
+from __future__ import annotations
+
+from contextlib import suppress
+import math
+from pathlib import Path
+import re
+import subprocess
+import time
+
+
+PERCENTAGES = ("cpu_pct", "cpu_pressure_pct", "memory_pressure_pct", "io_pressure_pct")
+MEMORY = ("total_mib", "swap_total_mib", "swap_used_mib")
+QUOTA = ("quota_pct", "quota_at", "quota_until", "quota_resets_at")
+PROBE_ERRORS = (ValueError, IndexError, KeyError, OSError, OverflowError, subprocess.SubprocessError)
+
+
+def _value(v):
+    return type(v) in (int, float) and 0 <= v < 2**63
+
+
+def public_sample(sample):
+    """Never forward raw counters or command output from the worker."""
+    return {k: sample[k] for k in (*PERCENTAGES, *MEMORY)
+            if _value(sample.get(k)) and (k in MEMORY or sample[k] <= 100)}
+
+
+def public_quota(pool, *, now=None):
+    values = {k: pool[k] for k in QUOTA if _value(pool.get(k))}
+    now = time.time() if now is None else now
+    if (values.get("quota_pct", 0) > 100 or values.get("quota_at", math.inf) > now
+            or values.get("quota_until", 0) <= now or values.get("quota_resets_at", 0) <= now):
+        values.pop("quota_pct", None)
+    return values
+
+
+def cpu_ticks():
+    """Linux user/nice already include guest time. Waiting for I/O is idle CPU time."""
+    with suppress(*PROBE_ERRORS):
+        with Path("/proc/stat").open() as stream:
+            label, *ticks = stream.readline().split()
+        if label == "cpu" and len(ticks) >= 8:
+            ts = list(map(int, ticks[:8]))
+            return sum(ts), ts[3] + ts[4]
+
+
+def linux(before):
+    data = {}
+    after = cpu_ticks()
+    if before and after:
+        total, idle = after[0] - before[0], after[1] - before[1]
+        if total > 0 and 0 <= idle <= total:
+            data["cpu_pct"] = round(100 * (total - idle) / total, 2)
+    with suppress(*PROBE_ERRORS):
+        fields = dict(row.split(":", 1) for row in Path("/proc/meminfo").read_text().splitlines())
+        data["total_mib"] = int(fields["MemTotal"].split()[0]) // 1024
+        swap = int(fields["SwapTotal"].split()[0])
+        free = int(fields["SwapFree"].split()[0])
+        if 0 <= free <= swap:
+            data.update(swap_total_mib=swap // 1024, swap_used_mib=(swap - free) // 1024)
+    for resource in ("cpu", "memory", "io"):
+        with suppress(*PROBE_ERRORS):
+            psi = Path("/proc/pressure", resource).read_text()
+            match = re.search(r"^some\b.*\bavg60=([\d.]+)", psi, re.MULTILINE)
+            if match:
+                data[resource + "_pressure_pct"] = float(match[1])
+    return public_sample(data)
+
+
+def darwin():
+    def read(*args):
+        return subprocess.run(args, timeout=3, capture_output=True, text=True, check=True).stdout
+
+    data = {}
+    with suppress(*PROBE_ERRORS):
+        data["total_mib"] = int(read("/usr/sbin/sysctl", "-n", "hw.memsize")) // (1024 * 1024)
+    with suppress(*PROBE_ERRORS):
+        swap = read("/usr/sbin/sysctl", "-n", "vm.swapusage")
+        for label, amount in re.findall(r"\b(total|used)\s*=\s*([\d.]+)M", swap):
+            data["swap_" + label + "_mib"] = int(float(amount))
+    with suppress(*PROBE_ERRORS):
+        # Discard the first (since-boot) CPU report.
+        output = read("/usr/bin/top", "-l", "2", "-s", "1", "-n", "0")
+        idle = re.findall(r"^CPU usage:.*?([\d.]+)% idle", output, re.MULTILINE)
+        if len(idle) == 2:
+            data["cpu_pct"] = round(100 - float(idle[-1]), 2)
+    return public_sample(data)
+
+
+def score(row, pools, memory, heavy=False, *, now=None):
+    """Prefer workers with headroom. Never turn optional metrics into hard limits."""
+    metrics = public_sample(row)
+    now = time.time() if now is None else now
+    remaining = [p["quota_pct"] for p in pools if p.get("free") and not p.get("blocker")
+                 and "quota_pct" in public_quota(p, now=now)]
+    if not metrics and not remaining:
+        return 0
+    # Center on neutral for older peers. Use ratios so CPU counts and RAM sizes
+    # can differ. Heavy orders put extra weight on contention and memory fit.
+    host = []
+    for key in PERCENTAGES:
+        if key in metrics:
+            host.append(metrics[key] / 100)
+    for demand, supply in ((row.get("load"), row.get("max_load")),
+                           (row.get("occupied"), row.get("slots")),
+                           (memory, row.get("spare_mib"))):
+        if _value(demand) and _value(supply) and supply:
+            host.append(min(1, demand / supply))
+    cost = sum(host) / len(host) - 0.5 if host else 0
+    quota = 0.5 - max(remaining) / 100 if remaining else 0
+    return cost * (2 if heavy else 1) + quota

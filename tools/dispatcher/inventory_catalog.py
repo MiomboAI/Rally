@@ -93,7 +93,8 @@ def _local_skills(home, node):
             yield dict(kind="skill", name=name, harness=harness, target=target, source=source)
 
 
-def entries(home, node):
+def staged(home):
+    """Read explicit private overrides before offering bundled defaults."""
     path = home / ".local/state/rally/inventory-catalog.json"
     result = {}
     if path.exists() or path.is_symlink():
@@ -109,6 +110,11 @@ def entries(home, node):
             if identity(item) in result:
                 raise ValueError("duplicate inventory entry")
             result[identity(item)] = item
+    return result
+
+
+def entries(home, node):
+    result = staged(home)
     for item in _local_skills(home, node):
         if len(result) >= discovery.MAX_ROWS:
             break

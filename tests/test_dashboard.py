@@ -9,7 +9,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from tools.dispatcher import dashboard
+from tools.dispatcher import dashboard, dashboard_resources
 
 
 class DashboardHTTP(unittest.TestCase):
@@ -40,6 +40,7 @@ class DashboardHTTP(unittest.TestCase):
     def test_loopback_serves_only_dashboard_assets(self):
         self.assertTrue(ipaddress.ip_address(self.address[0]).is_loopback)
         for path, content in (("/", "html"), ("/app.js", "javascript"), ("/styles.css", "css"),
+                              ("/resources.js", "javascript"), ("/resources.css", "css"),
                               ("/terminal.js", "javascript"), ("/terminal.css", "css"),
                               ("/ghostty-web.js", "javascript"), ("/ghostty-vt.wasm", "wasm"),
                               ("/rally.svg", "svg"), ("/rally-wordmark-dark.svg", "svg")):
@@ -75,6 +76,24 @@ class DashboardHTTP(unittest.TestCase):
                 self.assertIsInstance(data["unavailable"], dict)
                 finished = any(t["state"] == "succeeded" for t in data["tasks"])
                 self.assertEqual(finished, path == "/api/all")
+
+    def test_demo_has_both_slot_sources_placement_reasons_and_current_traces(self):
+        sample = json.loads(self.request("/api/active", marker="1")[2])
+        workers = [m for m in sample["machines"].values() if m["role"] == "worker"]
+        pools = [p for m in workers for p in m["pools"]]
+        self.assertTrue(any("provider_slots" in p for p in pools))
+        self.assertTrue(any("local_limit" in p and "provider_slots" not in p for p in pools))
+        self.assertTrue(any(p["quota_pct"] == 0 and p["blocker"] for p in pools))
+        self.assertTrue(any(p.get("registration_warning") and not p.get("blocker") for p in pools))
+        for worker in workers:
+            recent = worker["resource_history"]
+            self.assertGreater(len(recent), 1)
+            self.assertEqual(recent[-1], {key: worker[key] for key in ("at", *dashboard_resources.HISTORY)})
+        waiting = [t for t in sample["tasks"] if t["state"] == "queued"]
+        self.assertGreater(len(waiting), 1)
+        for task in waiting:
+            self.assertTrue(task["rejected"][task["target"]])
+            self.assertTrue(task["fallback"])
 
     def test_history_lookups_are_explicit_and_do_not_change_cached_pages(self):
         active = json.loads(self.request("/api/active", marker="1")[2])
@@ -215,6 +234,71 @@ class PeerSnapshot(unittest.TestCase):
             clock.return_value += 11
             snapshots.read(False)
             self.assertEqual(read.call_count, 3)
+
+
+class CapacityHistory(unittest.TestCase):
+    def test_numeric_fields_only_and_no_incoming_history_or_accounts(self):
+        row = dashboard.public_machine(dict(cpu_pct=54.2, total_mib=400, swap_total_mib=0,
+            swap_used_mib=-5, cpu_pressure_pct=101, io_pressure_pct=False, memory_pressure_pct=float("nan"),
+            resource_history=[{"at": 6, "private": "hidden"}], pools=[dict(harness="sample",
+                registration_warning="Optional drift", quota_pct=0, quota_at=5, quota_until=7,
+                quota_resets_at=99, account="sample-hidden", windows=[{"id": "hidden"}]),
+                dict(quota_pct="hidden", quota_at={}, quota_until=True, quota_resets_at=float("inf"),
+                     registration_warning=["hidden"])]))
+        self.assertEqual({k: row[k] for k in dashboard_resources.METRICS if k in row},
+                         dict(cpu_pct=54.2, total_mib=400, swap_total_mib=0))
+        self.assertEqual(row["pools"], [dict(harness="sample", registration_warning="Optional drift",
+                                            quota_pct=0, quota_at=5, quota_until=7, quota_resets_at=99), {}])
+        self.assertNotIn("resource_history", row)
+        self.assertNotIn("hidden", json.dumps(row, allow_nan=False))
+        task = dashboard.public_task(dict(automatic=True, revisions=2, moved_from="node-a", corrections=["hidden"]))
+        self.assertEqual(task, dict(automatic=True, revisions=2, moved_from="node-a"))
+
+    def test_only_active_reads_contribute_distinct_worker_probe_times(self):
+        snaps = dashboard.Snapshots(config={"members": {}}, interval=10, wait=2)
+        self.addCleanup(snaps.close)
+        at = 99
+
+        def result(network, home, history):
+            row = dict(state="busy", at=at, occupied=2, cpu_pct=60)
+            return dict(tasks=[], unavailable={}, machines={"node-a": row})
+
+        def read(history=False):
+            snaps.cache.clear()
+            return json.loads(snaps.read(history))["machines"]["node-a"].get("resource_history")
+
+        with patch.object(dashboard, "snapshot", side_effect=result), \
+                patch.object(dashboard.time, "time", return_value=120):
+            first = read()
+            self.assertEqual(first, [dict(at=99, cpu_pct=60, occupied=2)])
+            self.assertEqual(read(), first)
+            at = 100
+            self.assertIsNone(read(True))
+            at = 101
+            self.assertEqual([sample["at"] for sample in read()], [99, 101])
+
+    def test_history_excludes_stale_and_missing_data_and_expires(self):
+        resources = dashboard_resources
+        history = resources.History()
+
+        def observe(at, **kwargs):
+            row = dict(dict(at=at, state="idle", cpu_pct=7, provider="hidden"), **kwargs)
+            history.attach({"node-a": row}, at)
+            return row.get("resource_history")
+
+        end = resources.MAX_SAMPLES + 23
+        for at in range(1, end + 1):
+            recent = observe(at)
+        self.assertEqual(len(recent), resources.MAX_SAMPLES)
+        self.assertEqual(recent[-1], dict(at=end, cpu_pct=7))
+        self.assertEqual(observe(end + 1, stale_at=end), recent)
+        self.assertEqual(observe(end + 2, unreachable=True), recent)
+        self.assertEqual(observe(end + 3, state="unknown"), recent)
+        self.assertEqual(observe(end + 4, cpu_pct=None), recent)
+        self.assertIsNone(observe(end + resources.MAX_AGE + 1, state="offline"))
+        observe(end + resources.MAX_AGE + 2)
+        history.attach({}, end + resources.MAX_AGE + 3)
+        self.assertFalse(history.samples)
 
 
 class ActiveQueries(unittest.TestCase):

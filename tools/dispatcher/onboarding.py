@@ -42,7 +42,7 @@ def linux_worker(harness, pool, meter, slots, max_mib):
     if platform.system() != "Linux":
         raise ValueError("For a macOS receiver follow docs/native-macos.md. Use --peer for a sending-only device.")
     if harness not in ADAPTERS or not pool or not meter:
-        raise ValueError("This worker needs --harness, --pool and either --meter or --dedicated. See docs/peers.md.")
+        raise ValueError("This worker needs --harness, --pool and --meter, --dedicated or --active-login. See docs/peers.md.")
     if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", pool):
         raise ValueError("Expected a local pool name.")
     if slots is None:
@@ -96,7 +96,7 @@ def publish(path, config, *, dry_run):
 
 
 def initialize(config_path, *, peer, worker, dry_run=False, harness=None, pool=None,
-               meter=None, slots=None, max_mib=None, dedicated=False):
+               meter=None, slots=None, max_mib=None, dedicated=False, active_login=False):
     path = config_path.absolute()
     if os.path.lexists(path):
         raise ValueError(f"Roster already exists at {path}. Use rally doctor to check it or --config for a new path.")
@@ -113,16 +113,19 @@ def initialize(config_path, *, peer, worker, dry_run=False, harness=None, pool=N
     members, local = roster(state, peer, worker)
     config = dict(members=members, workers=sorted(worker))
     if local in worker:
-        if dedicated:
+        if dedicated or active_login:
             from . import collector
-            if meter or harness != collector.HARNESS:
-                raise ValueError(f"--dedicated requires --harness {collector.HARNESS} without --meter.")
-            meter = collector.location(path)
+            if meter or harness != collector.HARNESS or (dedicated and active_login):
+                raise ValueError(f"Use --dedicated or --active-login with --harness {collector.HARNESS} without --meter.")
+            meter = collector.location(path, active=active_login)
             if os.path.lexists(meter):
-                raise ValueError(f"Dedicated meter path already exists at {meter}. Choose a new roster path.")
-            config["dedicated_pool"] = pool
+                raise ValueError(f"Collector path already exists at {meter}. Choose a new roster path.")
+            if active_login:
+                config.update(login_pool=pool, login_cache=str(meter))
+            else:
+                config["dedicated_pool"] = pool
         config.update(linux_worker(harness, pool, meter, slots, max_mib))
-    elif dedicated or any(v is not None for v in (harness, pool, meter, slots, max_mib)):
+    elif dedicated or active_login or any(v is not None for v in (harness, pool, meter, slots, max_mib)):
         raise ValueError("This machine is an initiator. Set worker options on the receiving machine.")
     if config.get("pool_cache") == str(path):
         raise ValueError("Use separate files for the roster and meter.")
@@ -131,4 +134,4 @@ def initialize(config_path, *, peer, worker, dry_run=False, harness=None, pool=N
     return dict(ok=True, dry_run=dry_run, config=str(path), local=local, workers=sorted(worker),
                 initiators=sorted(peer), role="worker" if local in worker else "initiator-only",
                 next="Repeat without --dry-run to create the roster." if dry_run else
-                     "rally collect --watch" if dedicated else "rally doctor")
+                     "rally collect --watch" if dedicated or active_login else "rally doctor")

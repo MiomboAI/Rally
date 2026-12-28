@@ -274,10 +274,16 @@ class Engine:
                 if job.get("order_id"):
                     job = orders.resolve(job, self.routes.config, self.store.clock())
                     job = orders.destinations(job, self.routes.nodes, samples)
-                    self.store.plan(task, job)
+                    if self.store.plan(task, job) is False:
+                        continue
+                    check = getattr(self.routes, "checkout_problem", None)
+                    if check and (problem := check(job)):
+                        self.store.park(task, problem)
+                        alerts[task] = self.store.get(task)["why"]
+                        continue
                 if job.get("harness"):
                     check_job(job, self.routes.config)
-                self.place(task, samples, errors, beat)
+                self.place(task, samples, errors, beat, job.get("revisions", 0))
             except ERRORS as exc:
                 errors[task] = describe("order", exc)
                 self.store.park(task, str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
@@ -290,10 +296,10 @@ class Engine:
         return dict(at=time.time(), samples=samples, repairs=repairs, errors=errors,
                     harness_updates=updates, alerts=alerts)
 
-    def place(self, task, samples, errors, beat):
+    def place(self, task, samples, errors, beat, revision):
         skipped = {}
         while True:
-            attempt = self.store.reserve(task, self.routes.nodes, samples, skipped)
+            attempt = self.store.reserve(task, self.routes.nodes, samples, skipped, revision=revision)
             if not attempt:
                 return
             beat()

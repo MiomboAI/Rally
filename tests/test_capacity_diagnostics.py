@@ -88,13 +88,18 @@ class CapacityDiagnostics(unittest.TestCase):
         self.assertEqual(self.public(sample)["spare_mib"], 960)
         self.assertIsNotNone(self.store.reserve(second, nodes, samples))
 
-    def test_missing_registration_excludes_unusable_pool_and_redacts_private_details(self):
+    def test_only_required_registration_excludes_pool_and_private_details_stay_local(self):
         sample = self.sample()
         harness = self.job["harness"]
         ready = self.public(sample)
         missing = self.public(dict(sample, capabilities={}))
         self.assertIn("capability unknown or unavailable", missing["pools"][0]["blocker"])
         sample["sync"][harness]["issues"] = ["conflict skill/private-name"]
+        warning = self.public(sample)
+        self.assertGreater(warning["pools"][0]["free"], 0)
+        self.assertIn("registration conflict", warning["pools"][0]["registration_warning"])
+        self.assertNotIn("private-name", json.dumps(warning))
+        self.node["required_registrations"] = {harness: ["*"]}
         conflict = self.public(sample)
         self.assertIn("registration conflict", conflict["pools"][0]["blocker"])
         self.assertNotIn("private-name", json.dumps(conflict))

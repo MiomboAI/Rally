@@ -159,11 +159,11 @@ class Routes:
                 for declared_for, pool_id in dict.fromkeys(
                         (key, value) for key, value in declared if isinstance(value, str) and value):
                     try:
-                        pools[pool_id] = meter.configured(self.config, pool_id, node["ttl"])
+                        pools[pool_id] = meter.configured(self.config, pool_id, node["ttl"], include_quota=True)
                     except meter.PoolUnavailable as exc:
                         # A capped, exhausted, removed or signed-out pool is unavailable.
                         # Record which orders it blocks; never an error.
-                        entry = dict(id=pool_id, reason=exc.reason)
+                        entry = dict(id=pool_id, reason=exc.reason, **exc.quota)
                         for field in ("harness", "model", "provider", "until"):
                             if getattr(exc, field):
                                 entry[field] = getattr(exc, field)

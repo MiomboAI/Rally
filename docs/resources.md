@@ -115,17 +115,53 @@ placing an order without its memory floor.
   the receiver or a collector inside tmux can fill a small worker. A user
   service avoids taking a tmux slot. Check `occupied` and `slots` in
   `rally load` before adjusting `node.slots`.
-* Slots, provider capacity, harness currency and registration still apply.
-  Automatic placement excludes workers where every pool for the selected
-  model has a registration or capability problem, an invalid allocation
-  or a zero share. A busy worker with a positive share can still queue
-  tasks. A named target also accepts tasks and reports admission blockers.
-  If a harness is missing from a worker's nonempty `node.sync` declaration,
-  check its [registration](sync.md) on that worker. A provider login alone
-  cannot establish that the worker has the required tools.
+* Slots, provider capacity, harness currency and required capabilities
+  still apply. Automatic placement excludes workers where every pool
+  for the selected model lacks a required capability or registration,
+  has an invalid allocation or has a zero share. A busy worker with
+  a positive share can still queue tasks. A named target also accepts
+  tasks and reports admission blockers.
+* Only dependencies listed in `node.required_registrations` gate
+  admission. Other skill or server differences in `node.sync` produce
+  [registration warnings](sync.md).
 
 On Linux the budget sets the task scope's memory limit. On
 [native macOS](native-macos.md#what-the-supervisor-verifies) it guides
 placement and the supervisor checks sampled usage. Commands started
 outside Rally have their own limits. For memory failures, compare the
 task's recorded budget and measured peak before changing defaults.
+
+## Read a worker's capacity
+
+`rally load` reports several independent limits. A worker can have free
+RAM and still be unable to start another task. Compare `load`, the
+one-minute system load average, with `node.max_load`. Equality or a
+higher reading blocks new starts. Check `occupied` against `slots` and
+the task's budget against `spare_mib`. A limit on one machine leaves
+the others unchanged.
+
+The worker also reports available telemetry for placement and diagnosis.
+
+* `cpu_pct` is CPU busy time over a sampling interval. `total_mib`,
+  `swap_total_mib` and `swap_used_mib` describe physical memory and swap.
+* On Linux, `cpu_pressure_pct`, `memory_pressure_pct` and
+  `io_pressure_pct` are the kernel's 60-second averages of time with at
+  least one task stalled on the corresponding resource. A busy CPU and
+  tasks waiting for CPU time are different signals.
+* A pool's `quota_pct` is the smallest remaining percentage among its
+  validated windows. `quota_resets_at` is the reset of that window.
+  `quota_at` records the observation time. `quota_until` is the earlier
+  of its freshness deadline and the first window reset. These times
+  are Unix seconds. Missing or expired percentages are unknown. A
+  zero reading or provider refusal blocks admission.
+* Measured pools can report `provider_slots` and a `worker_share`.
+  With the [active login collector](collector.md), `provider_slots`
+  stays null and the worker uses its own session limit. A valid
+  provider reading never overrides a worker limit.
+
+Automatic placement prefers eligible workers with more headroom. It
+considers remaining quota, CPU activity, resource pressure, load
+relative to the limit, occupied slots and the fraction of spare RAM
+the task would need. Heavy work gives the host measurements extra
+weight. Missing optional metrics add no hard limits. The receiver
+checks admission again before every grant.

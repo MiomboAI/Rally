@@ -9,21 +9,28 @@ from . import mailbox, orders
 PAGE = 20
 
 
-def enqueue(store, config, order, *, source=None, confined="", key=None):
+def enqueue(store, config, order, *, source=None, confined="", key=None, check=None, automatic=False, transfer=None):
     if not store.db.in_transaction:
         with store.write():
-            return enqueue(store, config, order, source=source, confined=confined, key=key)
+            return enqueue(store, config, order, source=source, confined=confined, key=key,
+                           check=check, automatic=automatic, transfer=transfer)
     job = orders.build(config, order, source=source, confined=confined)
+    if automatic:
+        job["automatic"] = True
+    if transfer:
+        job.update(moved_from=transfer["from"], order_id=transfer["ids"][0])
+        job["authorization"] = "direct order " + job["order_id"]
     try:
         job = orders.resolve(job, config, store.clock())
     except ValueError as exc:
         why = dict(blocker=str(exc), fallback="retrying with fresh evidence each cycle")
     else:
-        why = dict(fallback="checking requested target or selecting an eligible worker")
+        why = check(job) if check else {}
+        why = why or dict(fallback="checking requested target or selecting an eligible worker")
     if key:
         job["request_origin"].update(request=key, confined=confined)
     count = job.get("agents", 1)
-    ids = [job["order_id"]] + [uuid.uuid4().hex for _ in range(count - 1)]
+    ids = transfer["ids"] if transfer else [job["order_id"]] + [uuid.uuid4().hex for _ in range(count - 1)]
     for index, identity in enumerate(ids, 1):
         item = dict(job, order_id=identity, group=ids[0], member=index)
         if "worktree" not in job:
@@ -37,10 +44,17 @@ def receipt(store, task):
     job = row["job"]
     ids = [r["id"] for r in store.rows(
         "SELECT id FROM task WHERE json_extract(job,'$.group')=? ORDER BY rowid", task)]
+    details = {}
+    if job.get("automatic") and job.get("resolved") and not job.get("worktree"):
+        details["movable"] = True
+        if job.get("provider"):
+            details["provider"] = job["provider"]
+    if job.get("moved_from"):
+        details["moved_from"] = job["moved_from"]
     return dict(id=task, ids=ids or [task], state=row["state"], target=job.get("target"), harness=job.get("harness"),
                 model=job.get("model"), effort=job.get("effort"), fast=job.get("fast"),
                 persistent=job.get("persistent"), scope=job.get("scope"), mib=job.get("mib"),
-                **orders.lineage(job, strict=False), **public_progress(row["why"], row["state"]))
+                **orders.lineage(job, strict=False), **details, **public_progress(row["why"], row["state"]))
 
 
 def public_progress(why, state):
@@ -62,7 +76,7 @@ def public_progress(why, state):
 
 def view(store, *, task=None, before=None, include_finished=False):
     """Project only public routing metadata. Never return jobs, prompts, errors or paths."""
-    where, values = [], []
+    where, values = ["t.state!='moved'"], []
     if task:
         where.append("t.id=?")
         values.append(task)
@@ -88,6 +102,12 @@ def view(store, *, task=None, before=None, include_finished=False):
         phase = row["state"]
         if job.get("order_id") and phase == "running" and not progress.get("verification"):
             phase = "verification pending" if progress.get("blocker") else "starting"
+        if job.get("automatic"):
+            progress["automatic"] = True
+        if job.get("revisions"):
+            progress["revisions"] = job["revisions"]
+        if job.get("moved_from"):
+            progress["moved_from"] = job["moved_from"]
         tasks.append(dict(id=row["id"], phase=phase, created=row["created"], source=origin.get("source", "coordinator"),
                           project=job.get("project"), harness=job.get("harness"),
                           kind=job.get("kind"), model=job.get("model"), session=row["session"], mib=job.get("mib"),
@@ -99,6 +119,9 @@ def view(store, *, task=None, before=None, include_finished=False):
                           **orders.lineage(job, strict=False), **progress))
     if task:
         if not tasks:
+            moved = store.rows("SELECT why FROM task WHERE id=? AND state='moved'", task)
+            if moved:
+                return dict(redirect=json.loads(moved[0]["why"])["destination"])
             return dict(error="unknown task")
         attempts = store.rows("""SELECT generation,machine,session,started,finished FROM attempt
                                  WHERE task=? ORDER BY generation DESC LIMIT 50""", task)
@@ -107,7 +130,7 @@ def view(store, *, task=None, before=None, include_finished=False):
     return dict(tasks=tasks, before=rows[PAGE - 1]["cursor"] if len(rows) > PAGE else None)
 
 
-def submit(store, config, source, project, key, body, at):
+def submit(store, config, source, project, key, body, at, *, check=None, automatic=False, transfer=None):
     """Commit the task and its retry key together, including definitive refusals."""
     request = json.dumps([project, body], sort_keys=True)
     with store.write():
@@ -117,6 +140,8 @@ def submit(store, config, source, project, key, body, at):
             if row["body"] != request:
                 return dict(error="request ID already used with different arguments")
             task, refusal = row["task"], row["refusal"]
+        elif transfer and any(store.rows("SELECT 1 FROM task WHERE id=?", task) for task in transfer["ids"]):
+            return dict(error="transfer task ID already present")
         elif store.rows("SELECT 1 FROM withdrawal WHERE source=? AND project=? AND request=?", source, project, key):
             return dict(error="request withdrawn before acceptance")
         else:
@@ -126,7 +151,8 @@ def submit(store, config, source, project, key, body, at):
             else:
                 try:
                     order = {k: v for k, v in body.items() if k != "action"}
-                    task = enqueue(store, config, order, source=source, confined=project, key=key)
+                    task = enqueue(store, config, order, source=source, confined=project, key=key,
+                                   check=check, automatic=automatic, transfer=transfer)
                     refusal = None
                 except ValueError as exc:
                     task, refusal = None, str(exc)
@@ -182,7 +208,7 @@ def withdraw(store, source, project, key):
                     notice="live sessions continue until exit, completed and held tasks are unchanged")
 
 
-def respond(store, config, source, project, key, item):
+def respond(store, config, source, project, key, item, **submission):
     """Worker input cannot supply a job, worker identity, authority or launch command."""
     if source not in config["nodes"]:
         return dict(error="unknown request source")
@@ -222,5 +248,5 @@ def respond(store, config, source, project, key, item):
     elif action == "withdraw" and not fields and isinstance(key, str) and mailbox.KEY.fullmatch(key):
         return withdraw(store, source, project, key)
     elif action == "submit":
-        return submit(store, config, source, project, key, body, item["at"])
+        return submit(store, config, source, project, key, body, item["at"], **submission)
     return dict(error="invalid request, submit a direct task with --task")

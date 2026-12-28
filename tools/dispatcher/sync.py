@@ -50,24 +50,75 @@ def ready(report, view, now, ttl):
     return current(report, view, now, ttl) and not report["missing"] and not report["issues"]
 
 
-def registration_blocker(harness, node, sample, now):
-    """Explain failed discovery without exposing skill paths or server names."""
+def _required(report, view, selectors):
+    """Filter the local report to declared dependencies. Never trust a free-form issue as proof."""
+    roots = view["skills"]
+    roots = roots if isinstance(roots, list) else [roots]
+    declared = {"server/" + name for name in view["mcp"]["names"]}
+    for index, root in enumerate(roots):
+        prefix = "skill/" if len(roots) == 1 else f"skill/{index}/"
+        declared.update(prefix + name for name in root["entries"])
+    names = set(selectors)
+    if not names <= declared:
+        raise ValueError("unknown registration")
+    known = declared | {"mcp"}
+    if not set(report["missing"]) <= known:
+        raise ValueError("unrecognized registration")
+    if any(name.startswith("server/") for name in names):
+        names.add("mcp")  # A missing or redirected registry affects every required server.
+    issues = []
+    for issue in report["issues"]:
+        if issue.startswith(("unexpected skill/", "unexpected server/")):
+            continue
+        for prefix in ("conflict ", "missing in shared registry "):
+            if issue.startswith(prefix) and issue[len(prefix):] in known:
+                if issue[len(prefix):] in names:
+                    issues.append(issue)
+                break
+        else:  # Incomplete discovery cannot establish availability of a required dependency.
+            issues.append(issue)
+    return issues, [item for item in report["missing"] if item in names]
+
+
+def _registration_status(harness, node, sample, now, selectors):
     views = node.get("sync", {})
-    if not views:
-        return None
     if not isinstance(views, dict) or harness not in views:
         return f"{harness} registration missing from node.sync"
     reports = sample.get("sync")
     report = reports.get(harness) if isinstance(reports, dict) else None
     if issue := discovery_issue(report, views[harness], now, node["ttl"]):
         return f"{harness} registration discovery {issue}"
-    if report["issues"]:
-        if any(issue.startswith("conflict") for issue in report["issues"]):
+    issues, missing = report["issues"], report["missing"]
+    if selectors != ["*"]:
+        try:
+            issues, missing = _required(report, views[harness], selectors)
+        except (KeyError, TypeError, ValueError):
+            return f"{harness} registration requirement is invalid or undeclared"
+    if issues:
+        if any(issue.startswith("conflict") for issue in issues):
             return f"{harness} registration conflict needs local review"
         return f"{harness} registration issues need local review"
-    if report["missing"]:
-        count = len(report["missing"])
+    if missing:
+        count = len(missing)
         return f"{harness} missing {count} declared registration" + ("s" if count != 1 else "")
+
+
+def registration_blocker(harness, node, sample, now):
+    """A discovery/repair declaration alone is not a job dependency."""
+    required = node.get("required_registrations", {})
+    if not isinstance(required, dict):
+        return "invalid required_registrations policy"
+    selectors = required.get(harness, [])
+    if not isinstance(selectors, list) or any(not isinstance(v, str) or not v for v in selectors):
+        return f"{harness} registration requirements must be a list of names"
+    if selectors:
+        return _registration_status(harness, node, sample, now, selectors)
+
+
+def registration_warning(harness, node, sample, now):
+    """Describe advisory drift without exposing skill paths or server names."""
+    if node.get("sync") and not registration_blocker(harness, node, sample, now):
+        return _registration_status(harness, node, sample, now, ["*"])
 
 
 def history(store):

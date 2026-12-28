@@ -163,6 +163,56 @@ class RegistrationTests(unittest.TestCase):
         probe.assert_called_once_with({"build": "make"})
         self.assertEqual(report["sync"]["sample-a"]["missing"], self.inspect()["missing"])
 
+    def test_only_explicit_dependencies_need_to_be_clean(self):
+        node = dict(sync=self.views, ttl=60)
+        self.repair()
+        self.config.unlink()
+        self.config.write_text(json.dumps({"servers": {"example": {"command": "change"}}}))
+        sample = dict(sync=sync_local.inspect(self.home, self.views))
+        now = sample["sync"]["sample-a"]["at"]
+        self.assertIn("conflict", sync.registration_warning("sample-a", node, sample, now))
+        self.assertIn("missing from", sync.registration_warning("other", node, sample, now))
+        self.assertIsNone(sync.registration_blocker("sample-a", node, sample, now))
+        self.assertIsNone(sync.registration_blocker("other", node, sample, now))
+        node["required_registrations"] = {"sample-a": ["skill/demo"]}
+        self.assertIsNone(sync.registration_blocker("sample-a", node, sample, now))
+        self.assertTrue(sync.registration_blocker("sample-a", node, sample, now + 100))
+        node["required_registrations"] = {"sample-a": ["server/example"]}
+        detail = sync.registration_blocker("sample-a", node, sample, now)
+        self.assertIn("conflict", detail)
+        self.assertNotIn("example", detail)
+        self.assertNotIn("change", detail)
+
+    def test_required_registration_cannot_be_inferred_from_weak_evidence(self):
+        sample = dict(sync=sync_local.inspect(self.home, self.views))
+        now = sample["sync"]["sample-a"]["at"]
+        for policy in (None, "server/example", ["server/example"], ["skill/demo"],
+                       ["skill/undeclared"], ["server/undeclared"], ["*", "server/example"]):
+            with self.subTest(policy=policy):
+                node = dict(sync=self.views, ttl=60, required_registrations={"sample-a": policy})
+                self.assertTrue(sync.registration_blocker("sample-a", node, sample, now))
+        self.repair()
+        self.target.unlink()
+        sample = dict(sync=sync_local.inspect(self.home, self.views))
+        node = dict(sync=self.views, ttl=60, required_registrations={"sample-a": ["server/example"]})
+        self.assertIsNone(sync.registration_blocker("sample-a", node, sample, now))
+        sample["sync"]["sample-a"]["missing"] = ["unknown"]
+        self.assertTrue(sync.registration_blocker("sample-a", node, sample, now))
+        sample["sync"]["sample-a"]["missing"] = []
+        sample["sync"]["sample-a"]["issues"] = ["invalid declaration, source or registration"]
+        self.assertTrue(sync.registration_blocker("sample-a", node, sample, now))
+
+    def test_required_skill_is_scoped_to_its_discovery_root(self):
+        self.repair()
+        self.first["skills"] = [self.first["skills"], self.views["sample-b"]["skills"]]
+        sample = dict(sync=sync_local.inspect(self.home, self.views))
+        now = sample["sync"]["sample-a"]["at"]
+        node = dict(sync=self.views, ttl=60, required_registrations={"sample-a": ["skill/0/demo"]})
+        self.assertIsNone(sync.registration_blocker("sample-a", node, sample, now))
+        self.assertIn("missing", sync.registration_warning("sample-a", node, sample, now))
+        node["required_registrations"]["sample-a"] = ["skill/1/demo"]
+        self.assertIn("missing", sync.registration_blocker("sample-a", node, sample, now))
+
     def test_scripted_proof(self):
         evidence = sync_proof.rehearse()
         self.assertTrue(evidence["preserved"])
@@ -281,10 +331,11 @@ class CapabilityAndHygieneTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 placement.validate_requires(dict(JOB, requires=invalid))
 
-    def test_registration_drift_or_stale_view_blocks_only_affected_harness(self):
+    def test_strict_registration_policy_blocks_only_affected_harness(self):
         harness, executable = next(iter(ADAPTERS.items()))
         job = dict(JOB, harness=harness)
-        node = dict(NODE, capabilities={harness: executable}, sync={harness: {"sample": True}})
+        node = dict(NODE, capabilities={harness: executable}, sync={harness: {"sample": True}},
+                    required_registrations={harness: ["*"]})
         verified = dict(at=100, declaration=sync_local.fingerprint(node["sync"][harness]), issues=[], missing=[])
         for patch_value, reason in ((dict(at=0), "stale"), (dict(declaration="changed"), "declaration"),
                                     (dict(issues=["conflict"]), "conflict"), (dict(missing=["mcp"]), "missing 1"),
@@ -307,6 +358,8 @@ class CapabilityAndHygieneTests(unittest.TestCase):
 
         self.assertEqual(ranked()[0], ["node-a"])
         node["sync"] = {harness: {"sample": True}}
+        self.assertEqual(ranked()[0], ["node-a"])
+        node["required_registrations"] = {harness: ["*"]}
         self.assertFalse(ranked()[0])
         self.assertIn(f"{harness} registration discovery missing", ranked()[1]["node-a"])
         sample["sync"] = {harness: dict(at=100, declaration=sync_local.fingerprint(node["sync"][harness]),

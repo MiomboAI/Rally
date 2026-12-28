@@ -1,21 +1,54 @@
 """Synthetic dashboard data. No provider, filesystem or network access."""
+import math
 import time
 import uuid
+
+
+def _recent(row):
+    """Synthetic resource observations end at exactly the displayed current sample."""
+    samples = []
+    for n in range(60, -1, -1):
+        drift = math.sin(n / 9) + 0.45 * math.sin(n / 2) + 0.22 * math.sin(n * 3)
+        samples.append(dict(at=row["at"] - 15 * n,
+                            cpu_pct=round(max(0, min(100, row["cpu_pct"] + 14 * drift)), 1),
+                            load=round(max(0, row["load"] + 0.7 * drift), 2),
+                            available_mib=round(row["available_mib"] + 2150 * math.sin(n / 8) - 320 * drift),
+                            swap_used_mib=round(row["swap_used_mib"] * (1 + 0.22 * math.sin(n / 6))),
+                            occupied=max(0, min(row["slots"], row["occupied"] + round(drift)))))
+    return samples
 
 
 def sample(history):
     now = time.time()
     machines = {}
-    for name, slots, occupied, memory, load in (
-            ("atlas", 8, 6, 18624, 4.6), ("birch", 6, 3, 13510, 2.1),
-            ("cobalt", 4, 4, 6144, 3.8), ("delta", 8, 2, 44032, 1.4),
-            ("ember", 6, 0, 29388, 0.2)):
+    for name, slots, occupied, memory, load, cpu, total, swap, remaining in (
+            ("atlas", 8, 6, 18624, 4.6, 62, 32768, 684, 73),
+            ("birch", 6, 3, 13510, 2.1, 37, 16384, 246, 0),
+            ("cobalt", 4, 4, 6144, 3.8, 92, 16384, 3200, 21),
+            ("delta", 8, 2, 44032, 1.4, 23, 65536, 0, 86),
+            ("ember", 6, 0, 29388, 0.2, 5, 32768, 0, 95)):
         state = "full" if occupied == slots else "busy" if occupied else "idle"
-        machines[name] = dict(machine=name, role="worker", os="Linux", state=state, slots=slots,
-                              occupied=occupied, active=0, queued=0, load=load, available_mib=memory,
-                              reserve_mib=1024, spare_mib=memory-1024, pending_mib=0, default_mib=8192,
-                              at=now-2, current={"codex": "0.180.0"}, latest={"codex": "0.180.0"},
-                              pools=[dict(harness="codex", model="gpt-6.3", free=slots-occupied)])
+        provider = dict(harness="codex", model="gpt-6.3", free=slots-occupied if remaining else 0,
+                        reserved=occupied, quota_pct=remaining, quota_at=now-28, quota_until=now+62,
+                        quota_resets_at=now+5400)
+        if name == "atlas":
+            provider.update(worker_share=slots, provider_slots=16)
+        else:
+            provider.update(local_limit=slots)
+        if not remaining:
+            provider.update(blocker="Subscription window exhausted")
+        if name == "delta":
+            provider.update(registration_warning="An optional skill needs review.")
+        row = dict(machine=name, role="worker", os="Linux", state=state, slots=slots,
+                   occupied=occupied, active=0, queued=0, load=load, available_mib=memory,
+                   reserve_mib=1024, spare_mib=memory-1024, pending_mib=0, default_mib=8192,
+                   total_mib=total, swap_used_mib=swap, swap_total_mib=4096, cpu_pct=cpu,
+                   cpus=slots, max_load=slots, cpu_pressure_pct=round(cpu / 10, 1),
+                   memory_pressure_pct=round(swap / 500, 1), io_pressure_pct=0.4,
+                   at=now-2, current={"codex": "0.180.0"}, latest={"codex": "0.180.0"},
+                   pools=[provider])
+        row["resource_history"] = _recent(row)
+        machines[name] = row
     machines["studio"] = dict(machine="studio", state="initiator-only", role="initiator-only")
     tasks = []
     flows = [("release-review", "Scout", "orbit", "studio"),
@@ -45,13 +78,22 @@ def sample(history):
         row = dict(id=identity(i), project=project, mib=8192, kind=kind, target=worker, created=started-4,
                    source=source, state=state, phase=state, workflow=workflow, orchestrator=agent,
                    scope=scope, **settings)
+        if i == 0:
+            row.update(automatic=True, moved_from="cobalt")
+        if i == 12:
+            row.update(revisions=1)
         if kind != "plan":
             row["parent_task"] = identity(14 + flow)
         if state == "queued":
             machines[worker]["queued"] += 1
+            row.update(blocker="no eligible worker")
             if worker == "cobalt":
-                row.update(blocker="All four execution slots are occupied.",
+                row.update(rejected={worker: ["All four execution slots are occupied.",
+                                               "The task needs 8 GiB of RAM and only 5 GiB is spare."]},
                            fallback="Retrying on the selected worker as slots become available.")
+            else:
+                row.update(rejected={worker: ["Subscription window exhausted"]},
+                           fallback="Checking for fresh quota on the next worker cycle.")
         else:
             row.update(started=started, machine=worker, generation=1,
                        verification=dict(confined=True, resumable=True, version="0.180.0", settings=settings))

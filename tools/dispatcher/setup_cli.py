@@ -42,16 +42,18 @@ def arguments(sub):
     init.add_argument("--dry-run", action="store_true", help="preview names, roles and local paths without writing")
     worker = init.add_argument_group("When this Linux machine is a worker")
     worker.add_argument("--harness", choices=sorted(ADAPTERS), help="installed harness to run here")
-    worker.add_argument("--pool", help="dedicated pool name in the local provider meter")
+    worker.add_argument("--pool", help="pool name in the local provider meter")
     evidence = worker.add_mutually_exclusive_group()
     evidence.add_argument("--meter", type=Path, help="path to the local provider meter JSON")
     evidence.add_argument("--dedicated", action="store_true",
                           help="dedicated Codex account on this worker only, one local task at a time")
+    evidence.add_argument("--active-login", action="store_true",
+                          help="follow the current Codex login and use this worker's resource limits")
     worker.add_argument("--slots", type=int, help="maximum simultaneous tasks (default CPU count)")
     worker.add_argument("--max-mib", type=int, help="per-task admission ceiling in MiB")
     doc = sub.add_parser("doctor", allow_abbrev=False, help="check local setup without launching work")
     doc.add_argument("--live", action="store_true", help="also query worker reachability and reported readiness")
-    collect = sub.add_parser("collect", allow_abbrev=False, help="refresh a dedicated account's local observations")
+    collect = sub.add_parser("collect", allow_abbrev=False, help="refresh local account and quota observations")
     collect.add_argument("--watch", action="store_true", help="repeat every 30 seconds until interrupted")
 
 

@@ -55,6 +55,13 @@ loads the selected CLI **on its next start**, including after a reboot.
 Coordinate a worker switch with the [restart procedure](#run-the-worker-receiver)
 and update `node.launcher` to the matching `launcher` from the installer.
 
+On Linux both switches also advance [bundled Rally skill](sync.md#bundled-rally-skill)
+links that Rally still owns on the previous release. The receiver checks
+its own launcher pin at startup, including when a worker uses a published
+release without switching the CLI. It leaves custom links in place.
+If the CLI and worker use different revisions during a rollout, a skill
+warning can appear until the worker restarts with the matching launcher.
+
 ## Connect two machines
 
 In this example `laptop-a` only sends and `node-a` both sends and runs tasks.
@@ -100,7 +107,13 @@ rally init --peer laptop-a --worker node-a --harness codex --pool pool-a --dedic
 rally collect --watch
 ```
 
-For a shared account, a measured concurrency limit, or another harness,
+If the local login can change and only quota windows are reported,
+use [`--active-login`](collector.md) in place of `--dedicated`. Keep
+`rally collect --watch` running. Quota and model evidence then follow the
+current login. The worker uses its own resource limits without assuming a
+provider concurrency cap.
+
+For a measured concurrency limit, allocated shares or another harness,
 use `--meter` in place of `--dedicated`. Set up a local
 [collector](../tools/dispatcher/README.md#provider-evidence) to publish
 fresh measurements at the given path within 90 seconds. Configure
@@ -144,6 +157,11 @@ even without `--live`. An unreachable device is an error. A busy pool or a revis
 difference can give a warning. Use `rally load --human` for details.
 Diagnostics never launch tasks or change configuration. Only a real
 launch can confirm the effective settings.
+
+Skill and MCP drift is advisory by default. Use
+[`node.required_registrations`](sync.md#choosing-what-blocks-admission) to
+require specific registrations for a harness. Executable and other
+capability checks still apply to every order.
 
 `rally init` creates a private file once. For additional harnesses,
 membership changes, proxy access or advanced options, edit the local
@@ -223,7 +241,7 @@ use [the installer](#install-and-upgrade). See [native macOS](native-macos.md) f
   collectors on each worker. Verify freshness, login, quota windows,
   model and measured slots. An unavailable or stale collector parks
   affected tasks with a reason.
-- A dedicated pool can use its measured slots. If workers share a quota,
+- A dedicated pool can use its measured slots. For a shared measured limit,
   give every participating worker the same `shares` map for that pool.
   Allocate disjoint shares whose sum fits its measured slots. The worker
   cannot borrow another member's share during an outage. Keep dedicated

@@ -71,6 +71,19 @@ IDs. Reject a conflicting reuse. If a reply is lost, retry the same key at
 the original device. Never redirect a possibly accepted order or generate
 a second order to discover the first one's status.
 
+Only a confirmed, automatically placed group can change workers before
+any reservation. The sender must pin one successor. The worker must
+atomically remove the entire group from scheduling and retain the release.
+The successor verifies that decision, the IDs and the unchanged order with
+the previous owner before accepting. Preserve the original request and
+task IDs across retries. A named target, saved workspace, amendment or
+earlier attempt closes this option.
+
+The originating peer and project can correct a queued task before launch.
+Preserve the original submission, record each correction separately and
+serialize corrections with reservation and release. A placement preview
+discloses no brief or private input and creates no order.
+
 A worker records each attempt before launch, claims it once and reconciles
 unfinished attempts on restart. A missing response alone cannot establish
 that an attempt never ran. Only the current attempt may publish a result.

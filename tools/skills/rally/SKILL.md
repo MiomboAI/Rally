@@ -11,6 +11,7 @@ for the bundled guide and `rally submit --help` for supported settings.
 
 - **Inspect or plan.** Check `rally load` for worker capacity and blockers,
   and `rally list` for active work. Report any missing coverage in `unavailable`.
+  Preview placement with `rally preflight --project "$project" --human`.
   Keep ordinary local work local.
 - **Dispatch.** A direct fleet order authorizes submission from any enrolled
   peer. Use `rally submit --project "$project" --task "$brief"`. Add
@@ -24,6 +25,8 @@ for the bundled guide and `rally submit --help` for supported settings.
   delivery with `rally receipt "$request_id"` from the same machine and
   project context. Never duplicate a pending order. Check `rally status "$task_id"`
   for the phase and verified settings before reporting execution. Surface
-  blockers and the active fallback immediately.
+  blockers and the active fallback immediately. Automatic orders can
+  move before reservation. Use the same IDs. Correct a queued checkout
+  at the origin with `rally amend "$task_id" --repo NAME`.
   Use `rally wait "$task_id"` to wait for completion. Timeout leaves the
   task running. Fetch a returned file with `rally result "$task_id" --output "$new_file"`.

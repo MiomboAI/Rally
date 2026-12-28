@@ -15,6 +15,7 @@ roles and capacity.
 
 ```sh
 rally load
+rally preflight --project sample --target node-a --scope read-only --human
 rally submit --project sample --target node-a --scope read-only \
   --task "Review the deployment instructions for missing steps."
 rally list
@@ -26,6 +27,10 @@ rally wait "$task_id" --timeout 300
   automatic placement. Use `--input DIRECTORY` for a private packet,
   `--scope worktree` for edits, or `--agents N` for independent tasks
   on one worker. Send separate orders to different workers.
+- Use `rally preflight` for a read-only preview. If an order needs a
+  repository selector, use `rally amend "$task_id" --repo NAME` at its
+  origin before launch. Automatic placement can change workers before
+  the first reservation. Follow the same task IDs.
 - Keep explicit model, effort, speed and session settings intact.
   Defaults are the best current model and maximum effort. Workers check
   harness currency, resources and confinement at launch. Surface blockers

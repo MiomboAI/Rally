@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS output(
 CREATE TABLE IF NOT EXISTS task(
  id TEXT PRIMARY KEY, job TEXT NOT NULL, state TEXT NOT NULL, generation INTEGER DEFAULT 0,
  due REAL NOT NULL, why TEXT DEFAULT '{}', checkpoint TEXT, result TEXT, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS amendment(
+ source TEXT, request TEXT, task TEXT REFERENCES task(id), revision INTEGER, changes TEXT, created REAL,
+ PRIMARY KEY(source,request), UNIQUE(task,revision));
 CREATE TABLE IF NOT EXISTS submission(
  source TEXT NOT NULL, request TEXT NOT NULL, body TEXT NOT NULL, task TEXT UNIQUE REFERENCES task(id),
  refusal TEXT, created REAL NOT NULL, PRIMARY KEY(source,request));
@@ -121,7 +124,10 @@ class Store:
 
     def plan(self, task, job):
         with self.write():
-            self.db.execute("UPDATE task SET job=? WHERE id=? AND state='queued'", (json.dumps(job), task))
+            # A scheduler may have read the old job before the origin edited it.
+            return self.db.execute("""UPDATE task SET job=? WHERE id=? AND state='queued'
+                AND coalesce(json_extract(job,'$.revisions'),0)=?""",
+                (json.dumps(job), task, job.get("revisions", 0))).rowcount == 1
 
     def output(self, attempt, value):
         data = base64.b64decode(value["content"], validate=True)
@@ -167,12 +173,14 @@ class Store:
             LEFT JOIN projection p ON a.run=p.run LEFT JOIN forwarded f ON f.run=a.run
             LEFT JOIN draining d ON a.run=d.run ORDER BY a.started,a.run""")
 
-    def reserve(self, task, nodes, samples, skipped=None):
+    def reserve(self, task, nodes, samples, skipped=None, *, revision=None):
         with self.write():
             row, now = self.get(task), self.clock()
             if row["state"] != "queued" or (row["due"] > now and not skipped):
                 return None
             job = row["job"]
+            if revision is not None and job.get("revisions", 0) != revision:
+                return None  # The corrected order needs its own checkout and policy checks.
             order, rejected = rank(job, nodes, samples, self.active(), self.history(task), now)
             if job.get("target") and job["target"] not in nodes:
                 rejected[job["target"]] = ["target not registered"]

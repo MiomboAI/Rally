@@ -140,6 +140,34 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), revision)
         self.assertTrue(os.access(second["launcher"], os.X_OK))
 
+    @unittest.skipUnless(platform.system() == "Linux", "managed link replacement is Linux-only")
+    def test_upgrade_reconciles_owned_skills_only_and_rollback_follows_the_cli(self):
+        from tools.dispatcher import sync_local
+
+        self.install()
+        first = self.private.readlink().parent / "skills/rally"
+        (self.home / ".local/state/rally").mkdir(parents=True, mode=0o700)
+        root = self.home / ".agents/skills"
+        root.mkdir(parents=True, mode=0o700)
+        link = root / "rally"
+        view = dict(skills=dict(directory=".agents/skills", entries={"rally": str(first.relative_to(self.home))}),
+                    mcp=dict(registry="example.json", table="servers", names=[]))
+        sync_local.repair(self.home, {"sample": view}, {"sample": ["skill/rally"]})
+        self.assertEqual(link.readlink(), first)
+        extra = self.home / ".pi/agent/skills/rally"
+        extra.parent.mkdir(mode=0o700, parents=True)
+        extra.symlink_to(first)
+
+        (self.checkout / release.SCOPE).write_text("next fixture")
+        revision = self.commit()
+        self.install("--upgrade", "--dry-run")
+        self.assertEqual(link.readlink(), first)
+        self.assertEqual(self.install("--upgrade")["updated_skills"], 1)
+        self.assertEqual(link.readlink(), self.base / "releases" / revision / "tools/skills/rally")
+        self.assertEqual(extra.readlink(), first)
+        self.assertEqual(self.install("--rollback", self.revision)["updated_skills"], 1)
+        self.assertEqual(link.readlink(), first)
+
     def test_preserve_unrelated_command_even_with_upgrade(self):
         self.command.parent.parent.mkdir(mode=0o700)
         self.command.parent.mkdir(mode=0o755)

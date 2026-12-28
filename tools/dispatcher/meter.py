@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import time
 
+from . import mailbox
 from .placement import number
 
 
@@ -40,11 +41,12 @@ class PoolUnavailable(ValueError):
     placement can tell which orders the unavailability actually blocks.
     """
 
-    def __init__(self, reason, pool, provider=None, *, until=None):
+    def __init__(self, reason, pool, provider=None, *, until=None, quota=None):
         super().__init__(reason)
         self.reason = reason
         self.pool = pool
         self.until = until
+        self.quota = quota or {}
         provider = provider if isinstance(provider, dict) else {}
         for field in ("harness", "model", "provider"):
             value = provider.get(field)
@@ -82,29 +84,120 @@ def check_independent(pools, pool):
             raise SuspectMeter("suspect meter: repeated account or identical quota windows")
 
 
-def configured(config, pool, ttl, now=None):
-    """Use a local serial limit only for the explicitly dedicated account."""
+def login_slots(config):
+    """An active login has quota windows but no measured concurrency limit."""
+    from .collector import HARNESS
+    pool, node = config.get("login_pool"), config.get("node") or {}
+    pools = node.get("pools") or {}
+    slots = node.get("slots")
+    cache = config.get("login_cache")
+    if (not isinstance(pool, str) or not pool or not isinstance(cache, str)
+            or not Path(cache).is_absolute() or not cache.endswith(".login")
+            or node.get("os") != "Linux" or pools.get(HARNESS) != pool or config.get("dedicated_pool")
+            or any(h != HARNESS and p == pool for h, p in pools.items())
+            or pool in config.get("shares", {}) or type(slots) is not int or slots < 1):
+        raise ValueError("provider active login requires a distinct worker pool without allocated shares")
+    return slots
+
+
+def login_evidence(config, now, provider_evidence):
+    """Resolve models from the same login as admission. Keep other meters independent."""
+    from .collector import HARNESS
+    pool = config["login_pool"]
+    node = config.get("node", {})
+    external = dict(config)
+    external.pop("login_pool")
+    pools, best = {}, {}
+    if (config.get("provider_cache") or config.get("pool_cache")) != config.get("login_cache"):
+        try:
+            data = provider_evidence(external, now)
+        except ValueError:
+            pass  # This meter being unavailable must not strand the active login.
+        else:
+            pools.update({key: row for key, row in data["pools"].items()
+                          if key != pool and row.get("harness") != HARNESS})
+            best.update({k: v for k, v in data["best_models"].items() if k != HARNESS})
+    try:
+        observed = configured(config, pool, node.get("ttl", 90), now)
+        row = dict(harness=HARNESS, model_verified=True, model=observed["model"])
+    except PoolUnavailable as exc:
+        row = dict(harness=HARNESS, status="unavailable", model_verified=False)
+        if exc.reason == SIGNED_OUT:
+            row["auth_state"] = "signed_out"
+        elif exc.model and exc.reason in ("pool capped", "pool exhausted"):
+            row.update(status="exhausted", model=exc.model, model_verified=True)
+    pools[pool] = row
+    return dict(pools=pools, best_models=best)
+
+
+def configured(config, pool, ttl, now=None, *, include_quota=False):
+    """Use explicit local limits only with the corresponding built-in collector."""
     dedicated = bool(config.get("dedicated_pool")) and config["dedicated_pool"] == pool
     provider_path = config.get("provider_cache")
     if dedicated and (config.get("shares") or provider_path is not None):
         raise ValueError("provider evidence for a dedicated pool cannot use shares or provider_cache")
-    return read(config["pool_cache"], pool, ttl, now, provider_path, dedicated=dedicated)
+    if config.get("login_pool") == pool:
+        from .collector import HARNESS
+        slots = login_slots(config)
+        now = time.time() if now is None else now
+        age = config.get("provider_ttl", 90)
+        if not number(age) or not number(ttl) or min(age, ttl) <= 0:
+            raise ValueError("provider active login requires a positive observation lifetime")
+        ttl = min(ttl, age)
+        try:
+            return read(config["login_cache"], pool, ttl, now, local_slots=slots, include_quota=include_quota)
+        except PoolUnavailable:
+            raise
+        except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
+            reason = ("active login observation stale or in the future" if str(exc) == "provider observation stale or in the future"
+                      else "active login or quota not verified, check rally collect")
+            raise PoolUnavailable(reason, pool, dict(harness=HARNESS), until=now + ttl) from None
+    row = read(config["pool_cache"], pool, ttl, now, provider_path, dedicated=dedicated, include_quota=include_quota)
+    if config.get("login_pool"):
+        from .collector import HARNESS
+        if row["harness"] == HARNESS:
+            raise ValueError("provider active login conflicts with a second pool for this harness")
+    return row
 
 
-def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False):
+def _quota_summary(windows, observed, deadline, now):
+    """Expose the tightest validated window only. Never forward labels or account data."""
+    if not windows or not isinstance(windows, list):
+        return {}
+    checked = []
+    for window in windows:
+        if not isinstance(window, dict) or window.get("status") not in ("ok", "capped", "exhausted"):
+            return {}
+        pct = window.get("pct_remaining")
+        try:
+            reset = timestamp(window.get("resets_at"))
+        except (ValueError, OverflowError):
+            return {}
+        if not number(pct) or pct > 100 or reset <= now:
+            return {}
+        checked.append((pct, reset))
+        deadline = min(deadline, reset)
+    pct, reset = min(checked)
+    return dict(quota_pct=pct, quota_resets_at=reset, quota_at=observed, quota_until=deadline)
+
+
+def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, local_slots=None, include_quota=False):
     """Quota and provider attestations may come from independent observations."""
-    if dedicated and provider_path is not None:
+    if (dedicated or local_slots is not None) and provider_path is not None:
         raise ValueError("provider evidence for a dedicated pool requires a single observation file")
     now = time.time() if now is None else now
-    cache = json.loads(Path(path).read_text())
+    cache = (mailbox.read(None, path, mailbox.MAX_REQUEST) if local_slots is not None
+             else json.loads(Path(path).read_text()))
     providers = json.loads(Path(provider_path).read_text()) if provider_path else cache
     for evidence in (cache, providers):
         if not isinstance(evidence, dict) or not isinstance(evidence.get("pools"), dict):
             raise ValueError("invalid meter shape")
-    if dedicated:
-        from .collector import HARNESS, SOURCE
-        if cache.get("source") != SOURCE or set(cache["pools"]) != {pool}:
-            raise ValueError("provider collector must attest exactly the configured dedicated pool")
+    builtin = dedicated or local_slots is not None
+    if builtin:
+        from .collector import HARNESS, SOURCE, LOGIN_SOURCE
+        source = SOURCE if dedicated else LOGIN_SOURCE
+        if cache.get("source") != source or set(cache["pools"]) != {pool}:
+            raise ValueError("provider collector must attest exactly the configured dedicated pool or active login")
     if pool not in cache["pools"] or pool not in providers["pools"]:
         # Producers omit capped pools and drop removed ones. Absence from
         # fresh evidence is honest unavailability, not corrupt evidence.
@@ -115,7 +208,7 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False):
     provider = providers["pools"][pool]
     if not isinstance(provider, dict) or not isinstance(quota, dict):
         raise ValueError("invalid meter shape")
-    if dedicated and (provider.get("harness") != HARNESS or "slots" in provider):
+    if builtin and (provider.get("harness") != HARNESS or "slots" in provider):
         raise ValueError("provider collector requires its supported harness and no slots field")
     if provider_path:
         check_independent(providers["pools"], pool)
@@ -123,7 +216,8 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False):
             raise SuspectMeter("suspect meter: quota and provider identities disagree")
     times = [timestamp(data["observed_at"]) for data in (cache, providers)]
     times.extend(timestamp(row["observed_at"]) for row in (quota, provider) if "observed_at" in row)
-    if not number(ttl) or ttl <= 0 or any(not 0 <= now - at <= ttl for at in times):
+    if not number(ttl) or ttl <= 0 or any(not 0 <= now - at <= ttl for at in times) or (
+            local_slots is not None and min(times) + ttl <= now):
         raise ValueError("provider observation stale or in the future")
     if provider.get("auth_state") == "signed_out":
         if provider.get("auth_verified") is not False:
@@ -134,14 +228,19 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False):
         if provider.get("model_verified") is True:
             identity["model"] = provider.get("model")
         raise PoolUnavailable(SIGNED_OUT, pool, identity, until=min(times) + ttl)
-    if dedicated and provider.get("status") == "unavailable":
+    if builtin and provider.get("status") == "unavailable":
         raise ValueError(COLLECTOR_UNAVAILABLE)
     if "auth_state" in provider and provider["auth_state"] != "signed_in":
         raise ValueError("provider sign-in state unknown")
-    windows = quota.get("windows") if dedicated else quota["windows"]
+    if local_slots is not None and (provider.get("auth_state") != "signed_in"
+            or provider.get("auth_verified") is not True or provider.get("model_verified") is not True
+            or not isinstance(provider.get("model"), str) or not provider["model"].strip()):
+        raise ValueError("provider active login is unverified")
+    windows = quota.get("windows") if builtin else quota["windows"]
+    summary = _quota_summary(windows, min(times), min(times) + ttl, now) if include_quota else {}
     if quota["status"] in ("capped", "exhausted"):
-        raise PoolUnavailable("pool " + quota["status"], pool, provider)
-    if dedicated and not windows:
+        raise PoolUnavailable("pool " + quota["status"], pool, provider, quota=summary)
+    if builtin and not windows:
         raise ValueError("provider collector requires quota windows")
     if quota["status"] != "ok" or not isinstance(windows, list):
         raise ValueError("quota unavailable")
@@ -152,7 +251,7 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False):
                    for k in ("harness", "model"))):
         raise ValueError("provider authority or model unknown")
     slots = provider.get("slots")
-    if not dedicated and (type(slots) is not int or slots < 1):
+    if not builtin and (type(slots) is not int or slots < 1):
         raise ValueError("missing measured pool capacity")
     resets = []
     if not windows:
@@ -173,15 +272,19 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False):
         pct = window["pct_remaining"]
         reset = timestamp(window["resets_at"])
         if window["status"] in ("capped", "exhausted") or (number(pct) and pct == 0):
-            raise PoolUnavailable("pool exhausted", pool, provider)
+            raise PoolUnavailable("pool exhausted", pool, provider, quota=summary)
         if window["status"] != "ok" or not number(pct) or not 0 < pct <= 100 or reset <= now:
             raise ValueError("unknown or expired quota window")
         resets.append(reset)
+    if local_slots is not None:
+        resets.append(min(times) + ttl)
     result = dict(id=pool, at=min(times), until=min(resets), verified=True,
-                  free=DEDICATED_LIMIT if dedicated else slots,
-                  harness=provider["harness"], model=provider["model"])
-    if dedicated:
-        result.update(provider_slots=None, local_limit=DEDICATED_LIMIT)
+                  free=DEDICATED_LIMIT if dedicated else local_slots or slots,
+                  harness=provider["harness"], model=provider["model"], **summary)
+    if builtin:
+        result.update(provider_slots=None, local_limit=result["free"])
+    if local_slots is not None:
+        result["active_login"] = True
     if provider["harness"] == "pi":
         result["provider"] = provider["provider"]
     return result

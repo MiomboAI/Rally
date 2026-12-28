@@ -76,13 +76,13 @@ def providers(report, config, node, harnesses):
                 report.add(label, False, "Check shares against measured pool slots and allocate this worker a share.")
                 continue
             if row.get("local_limit"):
-                report.add(label, True, f"Fresh {harness} login, model and quota. Local limit 1, provider slots unknown.")
+                report.add(label, True, f"Fresh {harness} login, model and quota. Local limit {row['local_limit']}, provider slots unknown.")
             else:
                 report.add(label, True, f"Fresh login, model and capacity evidence for {harness}.")
         except meter.PoolUnavailable as exc:
             report.add(label, False, exc.reason, warning=exc.reason in ("pool capped", "pool exhausted"))
         except FileNotFoundError:
-            hint = "Run rally collect --watch." if config.get("dedicated_pool") == pool else (
+            hint = "Run rally collect --watch." if pool in (config.get("dedicated_pool"), config.get("login_pool")) else (
                 "Configure a local collector and verify pool_cache.")
             report.add(label, False, "Meter file missing. " + hint)
         except mesh.ERRORS as exc:
@@ -171,8 +171,9 @@ def worker(report, config, node, *, live=False):
     for harness in sorted(harnesses):
         report.add(harness, declared[harness] == ADAPTERS[harness] and observed[harness],
                    f"Expected {ADAPTERS[harness]} on the receiver PATH.")
-        if node.get("sync") and harness not in node["sync"]:
-            report.add("registration", False, f"{harness} registration missing from node.sync.")
+        required = node.get("required_registrations", {}).get(harness)
+        if (node.get("sync") or required) and harness not in node.get("sync", {}):
+            report.add("registration", False, f"{harness} registration missing from node.sync.", warning=not required)
     providers(report, config, node, harnesses)
     if live or config.get("release_cache"):
         commands = {h: ADAPTERS[h] for h in harnesses if observed[h] and declared[h] == ADAPTERS[h]}

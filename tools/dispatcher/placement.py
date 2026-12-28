@@ -8,7 +8,7 @@ if __package__.startswith("tools."):
     from ..fh_adapters import ADAPTERS
 else:
     from fh_adapters import ADAPTERS
-from . import currency, desktop, sync
+from . import currency, desktop, resources, sync
 
 
 def validate_requires(job):
@@ -72,6 +72,8 @@ def pool_blocker(pool, reserved):
         return pool["capacity_error"]
     if reserved < pool["free"]:
         return None
+    if pool.get("active_login"):
+        return f"session limit ({reserved}/{pool['local_limit']} worker slots occupied)"
     if "local_limit" in pool:
         return f"dedicated local limit reached ({reserved}/{pool['local_limit']} reserved)"
     if "worker_share" in pool:
@@ -302,5 +304,8 @@ def rank(job, nodes, samples, active, history, now):
         if reasons:
             excluded[name] = reasons
         else:
-            ranked.append((load / node["max_load"], len(occupied), pending - available, name))
+            host = dict(sample, max_load=node["max_load"], occupied=len(occupied), slots=session_limit(node),
+                        spare_mib=available - node["reserve_mib"] - pending)
+            cost = resources.score(host, [pool], job["mib"], job["heavy"], now=now)
+            ranked.append((cost, load / node["max_load"], len(occupied), pending - available, name))
     return [r[-1] for r in sorted(ranked)], excluded
