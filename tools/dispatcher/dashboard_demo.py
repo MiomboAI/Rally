@@ -22,22 +22,22 @@ def sample(history):
     now = time.time()
     machines = {}
     for name, slots, occupied, memory, load, cpu, total, swap, remaining in (
-            ("atlas", 8, 6, 18624, 4.6, 62, 32768, 684, 73),
-            ("birch", 6, 3, 13510, 2.1, 37, 16384, 246, 0),
-            ("cobalt", 4, 4, 6144, 3.8, 92, 16384, 3200, 21),
-            ("delta", 8, 2, 44032, 1.4, 23, 65536, 0, 86),
-            ("ember", 6, 0, 29388, 0.2, 5, 32768, 0, 95)):
+            ("desktop-1", 8, 6, 18624, 4.6, 62, 32768, 684, 73),
+            ("home-pc-1", 6, 3, 13510, 2.1, 37, 16384, 246, 0),
+            ("office-pc", 4, 4, 6144, 3.8, 92, 16384, 3200, 21),
+            ("laptop-1", 8, 2, 44032, 1.4, 23, 65536, 0, 86),
+            ("home-server", 6, 0, 29388, 0.2, 5, 32768, 0, 95)):
         state = "full" if occupied == slots else "busy" if occupied else "idle"
         provider = dict(harness="codex", model="gpt-6.3", free=slots-occupied if remaining else 0,
                         reserved=occupied, quota_pct=remaining, quota_at=now-28, quota_until=now+62,
                         quota_resets_at=now+5400)
-        if name == "atlas":
+        if name == "desktop-1":
             provider.update(worker_share=slots, provider_slots=16)
         else:
             provider.update(local_limit=slots)
         if not remaining:
             provider.update(blocker="Subscription window exhausted")
-        if name == "delta":
+        if name == "laptop-1":
             provider.update(registration_warning="An optional skill needs review.")
         row = dict(machine=name, role="worker", os="Linux", state=state, slots=slots,
                    occupied=occupied, active=0, queued=0, load=load, available_mib=memory,
@@ -49,21 +49,21 @@ def sample(history):
                    pools=[provider])
         row["resource_history"] = _recent(row)
         machines[name] = row
-    machines["studio"] = dict(machine="studio", state="initiator-only", role="initiator-only")
+    machines["my-macbook"] = dict(machine="my-macbook", state="initiator-only", role="initiator-only")
     tasks = []
-    flows = [("release-review", "Scout", "orbit", "studio"),
-             ("index-rebuild", "Piper", "catalog", "atlas"),
-             ("api-migration", "Scout", "gateway", "studio")]
+    flows = [("release-review", "Scout", "orbit", "my-macbook"),
+             ("index-rebuild", "Piper", "catalog", "desktop-1"),
+             ("api-migration", "Scout", "gateway", "my-macbook")]
     assignments = [
-        (0, "atlas", "review", "running"), (1, "birch", "build", "running"),
-        (2, "cobalt", "audit", "queued"), (0, "delta", "review", "running"),
-        (1, "atlas", "test", "running"), (0, "cobalt", "review", "running"),
-        (2, "birch", "refactor", "running"), (0, "atlas", "review", "running"),
-        (1, "cobalt", "build", "running"), (2, "delta", "audit", "running"),
-        (2, "atlas", "refactor", "running"), (0, "cobalt", "review", "running"),
-        (0, "birch", "review", "queued"), (1, "atlas", "validation", "running"),
-        (0, "atlas", "plan", "succeeded"), (1, "birch", "plan", "succeeded"),
-        (2, "delta", "plan", "succeeded"), (1, "cobalt", "test", "failed")]
+        (0, "desktop-1", "review", "running"), (1, "home-pc-1", "build", "running"),
+        (2, "office-pc", "audit", "queued"), (0, "laptop-1", "review", "running"),
+        (1, "desktop-1", "test", "running"), (0, "office-pc", "review", "running"),
+        (2, "home-pc-1", "refactor", "running"), (0, "desktop-1", "review", "running"),
+        (1, "office-pc", "build", "running"), (2, "laptop-1", "audit", "running"),
+        (2, "desktop-1", "refactor", "running"), (0, "office-pc", "review", "running"),
+        (0, "home-pc-1", "review", "queued"), (1, "desktop-1", "validation", "running"),
+        (0, "desktop-1", "plan", "succeeded"), (1, "home-pc-1", "plan", "succeeded"),
+        (2, "laptop-1", "plan", "succeeded"), (1, "office-pc", "test", "failed")]
 
     def identity(index):
         return uuid.uuid5(uuid.NAMESPACE_URL, f"rally.demo/{index}").hex
@@ -79,7 +79,7 @@ def sample(history):
                    source=source, state=state, phase=state, workflow=workflow, orchestrator=agent,
                    scope=scope, **settings)
         if i == 0:
-            row.update(automatic=True, moved_from="cobalt")
+            row.update(automatic=True, moved_from="office-pc")
         if i == 12:
             row.update(revisions=1)
         if kind != "plan":
@@ -87,7 +87,7 @@ def sample(history):
         if state == "queued":
             machines[worker]["queued"] += 1
             row.update(blocker="no eligible worker")
-            if worker == "cobalt":
+            if worker == "office-pc":
                 row.update(rejected={worker: ["All four execution slots are occupied.",
                                                "The task needs 8 GiB of RAM and only 5 GiB is spare."]},
                            fallback="Retrying on the selected worker as slots become available.")
