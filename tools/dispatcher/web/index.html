@@ -8,10 +8,12 @@
   <link rel="stylesheet" href="/terminal.css">
   <link rel="stylesheet" href="/inventory.css">
   <link rel="stylesheet" href="/resources.css">
+  <link rel="stylesheet" href="/dispatch.css">
   <link rel="icon" href="/rally.svg" type="image/svg+xml">
   <script src="/terminal.js" defer></script>
   <script src="/inventory.js" defer></script>
   <script src="/resources.js" defer></script>
+  <script src="/dispatch.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -48,6 +50,10 @@
         <span id="updated" role="status">Fetching fleet data…</span>
         <button id="pause" class="control" type="button" aria-label="Pause updates" title="Pause updates" data-icon="pause"></button>
         <button id="refresh" class="control" type="button" data-icon="refresh">Refresh</button>
+        <button type="button" id="dispatch-open" class="control dispatch-primary" aria-haspopup="dialog" hidden>
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg>
+          <span>New task</span>
+        </button>
       </div>
     </div>
     <div id="inv" hidden>
@@ -113,6 +119,52 @@
     <footer><span data-icon="shield">Rally dashboard · Task terminals</span><span id="frequency"></span></footer>
     </div>
   </main>
+  <dialog id="dispatch" aria-labelledby="dispatch-title">
+    <header class="drawer-head">
+      <div class="inline"><span class="badge" data-icon="bolt"></span><h2 id="dispatch-title">New task</h2></div>
+      <button type="button" id="dispatch-close" class="icon-btn" aria-label="Close task composer" data-icon="close"></button>
+    </header>
+    <form id="dispatch-form" autocomplete="off">
+      <fieldset id="dispatch-fields">
+        <div class="dispatch-pair">
+          <label>Project
+            <input id="dispatch-project" required autofocus maxlength="96" autocapitalize="off" spellcheck="false"
+              placeholder="shop" pattern="[a-z0-9][a-z0-9\-]*" title="Use lowercase letters, numbers and hyphens. Start with a letter or number.">
+          </label>
+          <label>Repository
+            <input id="dispatch-repo" maxlength="96" autocapitalize="off" spellcheck="false" placeholder="Optional">
+          </label>
+        </div>
+        <label>Task
+          <textarea id="dispatch-task" rows="4" spellcheck="false" placeholder="Can a payment retry charge a customer twice?"></textarea>
+        </label>
+        <div class="dispatch-pair">
+          <label>Agent<select id="dispatch-harness"></select></label>
+          <label>Worker<select id="dispatch-target"></select></label>
+        </div>
+        <label>Access
+          <select id="dispatch-scope">
+            <option value="read-only">Read only</option>
+            <option value="worktree">Allow edits in a separate worktree</option>
+          </select>
+        </label>
+      </fieldset>
+      <p class="note" id="dispatch-hint">Preview checks which workers can run this task. The task text stays here until you send it.</p>
+      <div id="dispatch-plan" tabindex="-1" hidden></div>
+      <p id="dispatch-error" role="alert"></p>
+      <div class="dispatch-actions">
+        <button type="submit" class="control dispatch-primary" id="dispatch-preview">Preview placement</button>
+        <button type="button" class="control dispatch-primary" id="dispatch-send" hidden>Send task</button>
+      </div>
+    </form>
+    <div id="dispatch-result" hidden>
+      <div id="dispatch-receipt" tabindex="-1" role="status"></div>
+      <div class="dispatch-actions">
+        <button type="button" id="dispatch-done" class="control">Done</button>
+        <button type="button" id="dispatch-view" class="control dispatch-primary" hidden>View task</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="inv-drawer" aria-labelledby="inv-detail-title"></dialog>
   <dialog id="detail" aria-labelledby="detail-title">
     <div class="drawer-head">

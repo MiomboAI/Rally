@@ -256,6 +256,7 @@ prints changes in phase, blockers or connectivity to standard error.
 | `rally list --all --before "$cursor"` | Continue from the previous batch's `before` value with the same filters |
 | `rally list --workflow sample-review --orchestrator reviewer` | Active tasks matching both labels exactly. Use either filter alone or add `--all` for history. |
 | `rally dashboard` | [Fleet dashboard](dashboard.md) on private HTTPS with optional task terminals. Use `--local` for metadata only |
+| `rally dashboard --allow-submit` | Let the dashboard host’s Tailscale owner [preview and send a task](dashboard.md#send-a-task-from-the-dashboard) from a browser |
 | `rally status "$task_id"` | Origin, destination, session, attempts, requested settings, verification evidence and blockers |
 | `rally wait "$task_id"` | [Wait for an outcome](#wait-for-a-task) and return the final status |
 

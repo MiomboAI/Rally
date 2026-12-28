@@ -432,6 +432,7 @@ async function readView(path,extra={}) {
   const data = await response.json();
   if (!response.ok || data.error) throw new Error("unavailable");
   data.terminals = response.headers.get("X-Rally-Terminals");
+  data.dispatch = response.headers.get("X-Rally-Dispatch");
   return data;
 }
 async function readHistory(older=false) {
@@ -468,7 +469,9 @@ async function refresh(collect=false) {
   const previous = fleet;
   try {
     const next = await readView("/api/active",collect ? {"X-Rally-Collect":"1"} : {});
-    if ($("error").hidden && fleet?.at===next.at && fleet.terminals===next.terminals) return;
+    taskDispatch.access(next.dispatch==="1" && !next.demo);
+    if ($("error").hidden && fleet?.at===next.at && fleet.terminals===next.terminals &&
+        fleet.dispatch===next.dispatch && fleet.demo===next.demo) return;
     fleet = next;
     $("error").hidden = true;
     render();

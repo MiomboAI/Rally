@@ -24,9 +24,9 @@
 </p>
 
 <p align="center">
+  <a href="https://miombo.com/rally/demo/">Try&nbsp;Rally</a> &nbsp;·&nbsp;
+  <a href="https://miombo.com/rally/setup/">Setup</a> &nbsp;·&nbsp;
   <a href="https://miombo.com/rally/#dashboard">Tour</a> &nbsp;·&nbsp;
-  <a href="#try-rally-in-a-minute">Demo</a> &nbsp;·&nbsp;
-  <a href="docs/peers.md#connect-two-machines">Setup</a> &nbsp;·&nbsp;
   <a href="docs/requests.md">CLI</a> &nbsp;·&nbsp;
   <a href="https://miombo.com/rally/">Website</a>
 </p>
@@ -49,6 +49,11 @@ Your laptop sends the task directly to the selected Linux or
 [macOS](docs/native-macos.md) worker. The agent uses that machine’s
 checkout and login. Any enrolled machine can send work without a
 central scheduler or an open dashboard.
+
+Prefer the browser? Start `rally dashboard --allow-submit` on an enrolled
+machine you own. From its private HTTPS page, choose [New task](docs/dashboard.md#send-a-task-from-the-dashboard).
+Preview placement before sending your brief. Only the host’s Tailscale
+owner can submit, and the option is off by default.
 
 ## Manage skills and MCP servers across your tailnet.
 
@@ -98,7 +103,11 @@ Use `rally dashboard --local` for a read-only view on this computer.
 
 ## Try Rally in a minute
 
-Try the dashboard on one computer with Git and Python 3.11 or later on
+[Try it in your browser](https://miombo.com/rally/demo/). Send a sample
+task across five simulated workers, check a queue and steer a review
+from the terminal. Everything stays in the tab.
+
+To run the full dashboard demo locally, use Git and Python 3.11 or later on
 Linux or macOS. Everything runs locally with simulated data. You don’t
 need Tailscale, a provider account or a package installation.
 
@@ -132,8 +141,9 @@ for previews and rollback.
 
 ## Send your first task
 
-[Connect two machines](docs/peers.md#connect-two-machines) with the Tailscale
-CLI on both. For this read-only review, use a Linux worker with a project
+Use the [guided setup](https://miombo.com/rally/setup/) to generate commands
+for your machines, or follow the [peer guide](docs/peers.md#connect-two-machines).
+Both machines need the Tailscale CLI. For this review, use a Linux worker with a project
 checkout, a signed-in coding tool and a running Rally receiver. A laptop
 that only sends tasks needs the Rally CLI and a list of enrolled machines.
 
