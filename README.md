@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="tools/dispatcher/web/rally-dark.svg">
-    <img src="tools/dispatcher/web/rally.svg" alt="" width="80" align="middle">
+    <source media="(prefers-color-scheme: dark)" srcset="https://miombo.com/brand/emblems/rally-dark-draw.svg">
+    <img src="https://miombo.com/brand/emblems/rally-draw.svg" alt="" width="76" align="middle">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="tools/dispatcher/web/rally-wordmark-dark.svg">
@@ -31,12 +31,13 @@
 
 ## You choose the work. Rally picks the machine.
 
-Ask for a review of your payment code while your laptop runs tests.
+Can a payment retry charge a customer twice? Ask for a review while
+your laptop runs tests.
 
 ```sh
 rally submit --project shop \
   --scope read-only \
-  --task "Can a retry charge twice?"
+  --task "Review retry logic"
 ```
 
 Rally checks which machines have the project, tools and model you need,
