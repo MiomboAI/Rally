@@ -9,7 +9,7 @@ import os
 import stat
 import time
 
-from . import amend, cancel, mailbox, mesh, orders, packets, preflight, rebalance
+from . import amend, cancel, mailbox, mesh, orders, packets, preflight, rebalance, receipt_history
 from .preflight import _budget, placement
 
 
@@ -267,6 +267,23 @@ def send(network, home, key, body):
         except FileExistsError:
             return mailbox.read(fd, key + ".accepted", mailbox.MAX_REPLY)
         return result
+
+
+def receipt(network, home, key, *, history=False):
+    """Recover through the usual outbox before reporting a sender-confirmed route."""
+    reply = send(network, home, key, None)
+    if not history:
+        return reply
+    # The history is local evidence. Never pass through a worker's own claim.
+    reply = dict(reply)
+    reply.pop("history", None)
+    if "error" in reply or reply.get("pending") or reply.get("withdrawn"):
+        return reply
+    with mailbox.directory(home, mailbox.local_project(home)) as fd:
+        saved, intent = _saved(fd, key)
+        order = saved["order"] if intent else saved
+        reply["history"] = receipt_history.confirmed(fd, key, order, reply)
+    return reply
 
 
 def pending(home):

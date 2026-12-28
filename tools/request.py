@@ -148,7 +148,9 @@ Omit --human for JSON output.""")
     retrieve.add_argument("task", metavar="TASK_ID")
     retrieve.add_argument("--output", type=Path, metavar="NEW_FILE",
                           help="check the digest and write a new private file (default JSON with base64 content)")
-    sub.add_parser("receipt", help="recover a local order or retry its pending delivery").add_argument("key", metavar="REQUEST_ID")
+    receipt = sub.add_parser("receipt", allow_abbrev=False, help="recover a local order or retry its pending delivery")
+    receipt.add_argument("key", metavar="REQUEST_ID")
+    receipt.add_argument("--history", action="store_true", help="include all confirmed worker moves on acceptance")
     if len(sys.argv) == 1:
         parser.print_help()
         return 0
@@ -212,7 +214,11 @@ Omit --human for JSON output.""")
                 body["input_digest"] = packets.digest(packets.capture(packet))
             else:
                 body["input_digest"] = packets.stage(Path.home(), key, packet)
-        result = client.send(mesh.Mesh(config, wait), Path.home(), key, body)
+        network = mesh.Mesh(config, wait)
+        if args["action"] == "receipt":
+            result = client.receipt(network, Path.home(), key, history=args["history"])
+        else:
+            result = client.send(network, Path.home(), key, body)
         if destination is not None:
             result = result_file.save(destination, args["task"], result)
         output = cli_views.render(args["action"], result) if human else json.dumps(result, indent=2)

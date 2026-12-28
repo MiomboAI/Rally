@@ -166,6 +166,55 @@ the same source. The destination stores its decision with the source and
 key. A new key creates new work. Never send an uncertain order to a second
 machine or use a new key to check the first.
 
+### Follow an order across multiple workers
+
+If a client goes offline while an automatic order moves, recover the full
+route on the original sender, in the original project context.
+
+```sh
+rally receipt "$request_id" --history
+rally status "$task_id"
+```
+
+Like an ordinary receipt lookup, the first command can retry delivery or
+advance a blocked order. On acceptance it adds a `history` object to the
+usual JSON. For example, a task that started in the queue on `node-a`
+and moved twice has this history.
+
+```json
+{
+  "version": 1,
+  "request": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "ids": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+  "initial": "node-a",
+  "moves": [
+    {"from": "node-a", "to": "node-b", "confirmed": true},
+    {"from": "node-b", "to": "node-c", "confirmed": true}
+  ]
+}
+```
+
+The sender checks its saved destination, release and acceptance records at
+each move. The ordered task IDs stay the same. A pinned or unmoved order
+has an empty `moves` list. A proposed worker is never a confirmed move.
+The history leaves out device IDs, private input and local paths.
+
+For a client that stores a destination between polls, use these checks.
+
+1. Match the original request ID and complete ordered `ids` in the receipt
+   and history. Follow confirmed moves in order from `initial`. Require the
+   last known worker on that path and no repeats. The end must match both
+   `target` and `destination`. Reject any change to an explicit pin.
+2. A pending reply (exit 2) may name a proposed target and include the
+   original task IDs. Keep the prior binding and retry the same receipt.
+   Pending, refused and withdrawn replies carry no history. If the records
+   disagree or a sender lacks this option, do not infer a move from status
+   alone. Never submit a second order to resolve an uncertain transfer.
+3. Check fresh task status against the confirmed worker, source, project,
+   task ID and requested settings. If a move raced the read, reconcile
+   again. Status has its own read ID. The receipt proves acceptance only.
+   Require verified execution before using a [returned review](#save-a-review).
+
 ## Wait for a task
 
 Use one committed task ID from `ids`. Each member of a group has its own
