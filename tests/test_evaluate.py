@@ -14,6 +14,12 @@ from tools import evaluate
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_readme_scenario_count_tracks_the_suite(self):
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+        count = len(evaluate.SCENARIOS)
+        self.assertIn(f"/badge/scenarios-{count}-", readme)
+        self.assertIn(f'alt="Offline evaluations, {count} scenarios"', readme)
+
     def test_offline_report_without_site_packages_or_external_commands(self):
         with tempfile.TemporaryDirectory() as home:
             path = Path(home) / "dispatcher.json"
