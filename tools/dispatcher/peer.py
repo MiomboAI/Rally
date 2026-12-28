@@ -11,14 +11,43 @@ import threading
 import time
 import traceback
 
-from . import (client, currency, desktop, intake, mailbox, mesh, meter, orders, packets, record,
-               scope, setup_cli, supervision, sync, wire)
+from . import (amend, client, currency, desktop, intake, mailbox, mesh, meter, orders, packets, preflight, record,
+               reassignment, rebalance, resources, scope, setup_cli, supervision, sync, wire)
 from .engine import Engine
 from .routes import Routes
 from .placement import check_capabilities, load_blocker, occupied_sessions, pending_mib, pool_blocker, rank, session_limit
 from .layout import Layout, project_mounts
-from .workspace import repository
+from .workspace import check_correction, repository
 from .store import Store
+
+
+def checkout_problem(node, order, *, correction=False):
+    """Report only the affected selector, never paths or a repository inventory."""
+    slug = order.get("project")
+    if not isinstance(slug, str) or not slug:
+        return "project unknown outside a project context, supply --project"
+    try:
+        mounts = project_mounts(node.get("filesystem", {}).get("mounts", {}), slug)
+        layout = Layout(Path.home(), mounts)
+        if order.get("worktree"):
+            from . import permit
+            layout.directory(slug, "worktrees", order["worktree"])
+            path = layout.root / slug / "worktrees" / order["worktree"]
+            if order.get("branch"):
+                permit.verify_workspace(str(path), order["branch"], mounts)
+            else:
+                layout.worktree(path)  # Older placement hints omit the branch.
+        else:
+            checkout = repository(layout, slug, order.get("repo"))
+            if correction:
+                check_correction(layout, slug, order["order_id"], checkout)
+    except (OSError, ValueError, TypeError) as exc:
+        if str(exc).startswith("wrong branch:"):
+            return "wrong branch for requested worktree"
+        if str(exc) in ("multiple canonical clones, specify --repo",
+                        "prepared workspace does not match the requested repository"):
+            return str(exc)
+        return "project checkout unavailable"
 
 
 class LocalRoutes(Routes):
@@ -31,6 +60,9 @@ class LocalRoutes(Routes):
         self.worker = self.launcher.parent / "tools/dispatcher/worker.py"
         if not self.recorded(node) or platform.system() != node["os"]:
             raise ValueError("expected the installed pinned launcher for this machine")
+
+    def checkout_problem(self, job):
+        return checkout_problem(self.nodes[self.name], job)
 
     def recorded(self, node):
         return (desktop.pinned(node["launcher"]) and self.worker.is_file()
@@ -127,17 +159,30 @@ def snapshot(store, name, report, node, default_mib=1024):
     for p in sample.get("pools", {}).values():
         reserved = sum(a["pool"] == p["id"] for a in active)
         capacity = pool_blocker(p, reserved)
+        quota = resources.public_quota(p, now=now)
+        if not sync.fresh(p.get("at"), now, node["ttl"], desk_local=True):
+            capacity = "provider observation stale"
+            quota.pop("quota_pct", None)
+        elif p.get("until", 0) <= now or ("quota_until" in p and p["quota_until"] <= now):
+            capacity = "pool window expired"
+            quota.pop("quota_pct", None)
+        free = 0 if capacity else p["free"] - reserved
+        if p.get("active_login"):
+            # This limit belongs to the host. Sessions from other pools use it too.
+            free = min(free, max(0, slots - used)) if state != "unknown" else 0
+            if not capacity and used >= slots:
+                capacity = f"session limit ({used}/{slots} worker slots occupied)"
         pools.append(dict(harness=p["harness"], model=p["model"], provider=p.get("provider"),
                           provider_slots=p.get("provider_slots", p["free"]), reserved=reserved,
-                          worker_share=p.get("worker_share"), free=0 if capacity else p["free"] - reserved,
+                          worker_share=p.get("worker_share"), free=free,
                           capacity_error=p.get("capacity_error"),
-                          blocker=currency.rejection(p["harness"], node, sample) or capacity))
+                          blocker=currency.rejection(p["harness"], node, sample) or capacity, **quota))
         if "local_limit" in p:
             pools[-1]["local_limit"] = p["local_limit"]
     provider_blockers = {}
     for p in sample.get("unavailable_pools", []):
         reason = p["reason"]
-        if reason == meter.SIGNED_OUT and p.get("harness") in orders.ADAPTERS:
+        if (reason == meter.SIGNED_OUT or reason.startswith("active login ")) and p.get("harness") in orders.ADAPTERS:
             harness = p["harness"]
             if not fresh or store.clock() >= p.get("until", 0):
                 reason = "provider observation stale"
@@ -146,8 +191,12 @@ def snapshot(store, name, report, node, default_mib=1024):
             provider_blockers[harness] = reason
         if p.get("harness") and p.get("model"):
             pools.append(dict(harness=p["harness"], model=p["model"], provider=p.get("provider"),
-                              free=0, blocker=reason, worker_share=p.get("worker_share")))
+                              free=0, blocker=reason, worker_share=p.get("worker_share"),
+                              **resources.public_quota(p, now=now)))
     for pool in pools:
+        warning = sync.registration_warning(pool["harness"], node, sample, now)
+        if warning:
+            pool["registration_warning"] = warning
         reasons = check_capabilities({"harness": pool["harness"]}, node, sample, now)
         if reasons:
             pool.update(free=0, capability_blocker=reasons[0], blocker=reasons[0])
@@ -167,7 +216,8 @@ def snapshot(store, name, report, node, default_mib=1024):
                                     if v is True and node.get("capabilities", {}).get(k)),
                 best_models=sample.get("best_models", {}) if fresh else {},
                 current=sample.get("harness_versions", {}), latest=sample.get("harness_latest", {}),
-                updates=report.get("harness_updates", {}).get(name, {}))
+                updates=report.get("harness_updates", {}).get(name, {}),
+                **resources.public_sample(sample))
 
 
 class Destination:
@@ -218,6 +268,25 @@ class Destination:
         except mesh.ERRORS:
             frames.send(sock, dict(error="The worker could not keep the terminal attached."))
 
+    def assess(self, store, job):
+        """Use the same local evidence and admission checks before committing the queue row."""
+        node = self.config["node"]
+        samples = self.report.get("samples", {})
+        reasons = []
+        if self.name in samples:
+            nodes = {self.name: node}
+            job = orders.destinations(job, nodes, samples)
+            _, excluded = rank(job, nodes, samples, store.active(), [], store.clock())
+            reasons.extend(excluded.get(self.name, []))
+        else:
+            reasons.append("initial worker probe pending")
+        if problem := checkout_problem(node, job):
+            reasons.append(problem)
+        if reasons:
+            return dict(blocker=", ".join(reasons), rejected={self.name: reasons},
+                        fallback="retrying placement on the selected worker each cycle")
+        return {}
+
     def accept(self, source, request):
         if source not in self.config["members"]:
             return dict(error="unknown fleet machine")
@@ -248,26 +317,57 @@ class Destination:
                 node = self.config["node"]
                 result = snapshot(store, self.name, self.report, node, self.config.get("default_mib", 1024))
                 result["receiver_revision"] = self.receiver_revision
+                result["can_reassign"] = True
                 result["terminal_stream"] = (source in self.config.get("terminal_hosts", [])
                                              and desktop.supervised(node))
                 # Automatic placement can consider local availability without
                 # sharing a repository inventory, path or prompt with other peers.
                 slug = body.get("project") or project or self.config.get("default_project")
                 if body.get("placement"):
+                    if "resolve_settings" in body:
+                        result.update(preflight.resolve(self.config, body["resolve_settings"], store.clock()))
                     try:
                         result["order_mib"] = orders.memory_mib(self.config, body, slug)
                     except ValueError as exc:
                         result["memory_blocker"] = str(exc)
-                if isinstance(slug, str) and slug and (body.get("placement") or body.get("project")):
-                    try:
-                        mounts = project_mounts(node.get("filesystem", {}).get("mounts", {}), slug)
-                        repository(Layout(Path.home(), mounts), slug, body.get("repo"))
-                    except (OSError, ValueError):
-                        result["project_available"] = False
-                    else:
-                        result["project_available"] = True
+                if body.get("placement") or body.get("project"):
+                    problem = checkout_problem(node, dict(body, project=slug))
+                    result["project_available"] = problem is None
+                    if problem:
+                        result["project_blocker"] = problem
+                    elif body.get("worktree"):
+                        path = Path.home() / "projects" / slug / "worktrees" / body["worktree"]
+                        if any(a.get("workspace") == str(path) for a in store.active()):
+                            result["workspace_blocker"] = "workspace reserved"
                 return result
-            if action == "submit":
+            if action == "confirm-release":
+                confirmed = reassignment.confirm(store, source, project, key, body)
+                return dict(request=key, destination=self.name, confirmed=confirmed)
+            if action == "release":
+                successor = body.get("successor")
+                if (body.keys() != {"action", "successor"} or not isinstance(successor, str)
+                        or successor == self.name or successor not in self.config.get("workers", self.config["members"])):
+                    return dict(error="invalid successor")
+                result = reassignment.release(store, source, project, key, successor)
+                return dict(result, request=key, destination=self.name)
+            if action == "amend":
+                try:
+                    result = amend.apply(store, self.intake_config, source, project, key, body,
+                                         lambda job: checkout_problem(self.config["node"], job, correction=True))
+                except ValueError as exc:
+                    result = dict(error=str(exc))
+                else:
+                    self.wake.set()
+                return dict(result, request=key, destination=self.name)
+            transfer = None
+            if action == "adopt":
+                transfer = request.get("transfer")
+                if not reassignment.valid(transfer, body, self.config.get("workers", self.config["members"])):
+                    return dict(error="invalid transfer")
+                body = dict(body, action="submit")
+                if not reassignment.approved(self.config, store, source, project, key, body, transfer):
+                    return dict(request=key, destination=self.name, pending=True, blocker="unconfirmed release")
+            if action in ("adopt", "submit"):
                 if body.get("target") != self.name:
                     return dict(error="order target mismatch")
                 if body.get("input_digest"):
@@ -282,20 +382,11 @@ class Destination:
                         if not path.exists():
                             scope.atomic(path, request["bundle"])
             item = dict(body=body, at=store.clock())
-            result = intake.respond(store, self.intake_config, source, request.get("project", ""), key, item)
-            if action == "submit" and "id" in result:
+            result = intake.respond(store, self.intake_config, source, project, key, item,
+                                    check=lambda job: self.assess(store, job),
+                                    automatic=transfer is not None or request.get("automatic") is True, transfer=transfer)
+            if action in ("submit", "adopt") and "id" in result:
                 self.wake.set()
-                samples = self.report.get("samples", {})
-                if result["state"] == "queued" and not result.get("blocker"):
-                    nodes = {self.name: self.config["node"]}
-                    job = orders.destinations(store.get(result["id"])["job"], nodes, samples)
-                    if self.name in samples:
-                        _, rejected = rank(job, nodes, samples, store.active(), [], store.clock())
-                        if rejected:
-                            result.update(blocker=", ".join(rejected[self.name]), rejected=rejected,
-                                          fallback="retrying placement on the selected worker each cycle")
-                    else:
-                        result.update(blocker="initial worker probe pending", fallback="probing worker now")
             return dict(result, request=key, destination=self.name)
 
     def run(self):
@@ -318,11 +409,12 @@ def deliver(config):
     while True:
         try:
             home = Path.home()
-            for key in client.pending(home):
+            for key in client.pending(home) + rebalance.watched(home):
                 try:
                     reply = client.send(mesh.Mesh(config, timeout=5), home, key, None)
-                    print(json.dumps(reply), file=sys.stderr, flush=True)
-                except mesh.ERRORS as exc:
+                    if not reply.get("movable") or reply.get("pending"):
+                        print(json.dumps(reply), file=sys.stderr, flush=True)
+                except (AttributeError, *mesh.ERRORS) as exc:
                     print(json.dumps(dict(request=key, blocker=str(exc)[:200])), file=sys.stderr, flush=True)
         except mesh.ERRORS:
             traceback.print_exc()
@@ -342,6 +434,8 @@ def serve(config, root):
         network = mesh.Mesh(config)
         if network.name not in network.workers:
             raise ValueError("initiator-only peer has conflicting worker settings in node")
+        from . import bundled_skill
+        bundled_skill.reconcile(Path.home(), config["node"])
         peer = Destination(config, network.name, root, LocalRoutes(config, root, network.name))
         with network.listen(peer.accept, stream=peer.stream) as listener:
             threading.Thread(target=peer.run, daemon=True).start()

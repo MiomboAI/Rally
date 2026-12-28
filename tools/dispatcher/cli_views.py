@@ -34,7 +34,7 @@ def _worker(task):
 
 
 def _load(reply):
-    rows = []
+    rows, warnings = [], []
     for name, machine in sorted(reply["machines"].items()):
         state = machine.get("state")
         if state in ("idle", "busy", "full") and not machine.get("unreachable"):
@@ -47,7 +47,12 @@ def _load(reply):
         if not blocker and pools and all(p.get("blocker") for p in pools):
             blocker = ", ".join(dict.fromkeys(str(p["blocker"]) for p in pools))
         rows.append((name, state, slots, machine.get("active"), machine.get("queued"), memory, blocker))
-    return _table(("MACHINE", "STATE", "USED/TOTAL", "ACTIVE", "QUEUED", "SPARE MiB", "BLOCKER"), rows)
+        for pool in pools:
+            if pool.get("registration_warning"):
+                warnings.append(f"Warning  {_text(name)}  {_text(pool.get('harness'))}  "
+                                + _text(pool["registration_warning"]))
+    headers = ("MACHINE", "STATE", "USED/TOTAL", "ACTIVE", "QUEUED", "SPARE MiB", "BLOCKER")
+    return _table(headers, rows) + list(dict.fromkeys(warnings))
 
 
 def _listing(reply):
@@ -77,7 +82,8 @@ def _details(task):
     values = [
         ("Task", task.get("id")), ("Phase", _phase(task)), ("Worker", _worker(task)),
         ("Source", task.get("source")), ("Session", task.get("session")),
-        ("Project", task.get("project")), ("Scope", task.get("scope")),
+        ("Project", task.get("project")), ("Corrections", task.get("revisions")), ("Moved from", task.get("moved_from")),
+        ("Scope", task.get("scope")),
         ("Workflow", task.get("workflow")), ("Attempt", task.get("generation")), ("Memory MiB", task.get("mib")),
         ("Requested", _settings(task)), ("Verified", _settings(verification.get("settings") or {})),
         ("Version", verification.get("version")), ("Confined", verification.get("confined")),
@@ -87,7 +93,15 @@ def _details(task):
 
 
 def render(action, reply):
-    if "error" in reply:
+    if action == "preflight" and "workers" in reply:
+        rows = [(name, "ready" if row["ready"] else "blocked", row.get("mib"), ", ".join(row["reasons"]))
+                for name, row in reply["workers"].items()]
+        lines = _table(("WORKER", "STATE", "MiB", "REASONS"), rows)
+        if reply.get("target"):
+            lines.append("Selected  " + _text(reply["target"]) + "  " + _settings(reply))
+        if not rows:
+            lines.append(_text(reply.get("error") or "No workers available"))
+    elif "error" in reply:
         lines = ["Error  " + _text(reply["error"])]
         last = reply.get("last_known") or reply.get("task")
         if isinstance(last, dict):

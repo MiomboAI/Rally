@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import time
 
-from . import desktop, inventory
+from . import desktop, inventory, resources
 
 if __package__.startswith("tools."):
     from ..fh_session_identity import identity_key
@@ -106,6 +106,7 @@ def harness_versions(declared, search_path=None):
 
 def probe(declared=None, *, private_sessions=None, private_slots=0, search_path=None):
     system = platform.system()
+    before = resources.cpu_ticks() if system == "Linux" else None
     report = dict(os=system, worker=platform.node(), at=time.time(), load=os.getloadavg()[0], cpus=os.cpu_count(),
                   available_mib=memory_mib(system),
                   sessions=sessions() if private_sessions is None else private_sessions)
@@ -116,7 +117,9 @@ def probe(declared=None, *, private_sessions=None, private_slots=0, search_path=
                         "--state=active", "--no-legend", "--no-pager")
         used = len(active.splitlines())
         capacity = report["cpus"]
+        report.update(resources.linux(before))
     else:
+        report.update(resources.darwin())
         report["session_policy"] = desktop.SESSION_POLICY
         report["registration_policy"] = desktop.REGISTRATION_POLICY
         capacity, used = private_slots, len(report["sessions"])

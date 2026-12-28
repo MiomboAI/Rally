@@ -41,6 +41,35 @@ def order_path(args):
     return path
 
 
+def _git(cwd, *command):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *command],
+                          cwd=cwd, env=env, capture_output=True, text=True, timeout=25,
+                          check=True).stdout.strip()
+
+
+def _verify_clone(layout, path, checkout):
+    physical = layout.worktree(path)
+    common = _git(physical, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if Path(common) != checkout / ".git":
+        raise ValueError("workspace linked to wrong clone")
+
+
+def check_correction(layout, project, identity, checkout):
+    """Preparation can create the linked worktree before a later check fails."""
+    leaf = "order-" + identity
+    try:
+        parent = layout.directory(project, "worktrees")
+        (parent / leaf).lstat()
+    except FileNotFoundError:
+        return
+    try:
+        _verify_clone(layout, layout.root / project / "worktrees" / leaf, checkout)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise ValueError("prepared workspace does not match the requested repository") from exc
+
+
 def provision(args, *, fresh=False):
     path = order_path(args)
     project = path.parts[-3]
@@ -50,20 +79,9 @@ def provision(args, *, fresh=False):
     if "worktrees" not in {key.split("/")[-1] for key in layout.mounts if "/" in key}:
         (layout.workshop(project) / "worktrees").mkdir(mode=0o700, exist_ok=True)
     dest = layout.directory(project, "worktrees") / path.name
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env["GIT_TERMINAL_PROMPT"] = "0"
-
-    def git(cwd, *command):
-        return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *command],
-                              cwd=cwd, env=env, capture_output=True, text=True, timeout=25,
-                              check=True).stdout.strip()
-
     if fresh:
         # Reserve the name exclusively before asking Git to fill the empty directory.
         dest.mkdir(mode=0o700)
     if fresh or (not dest.exists() and not dest.is_symlink()):
-        git(checkout, "worktree", "add", "-b", args["branch"], str(dest), "HEAD")
-    physical = layout.worktree(path)
-    common = git(physical, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if Path(common) != checkout / ".git":
-        raise ValueError("workspace linked to wrong clone")
+        _git(checkout, "worktree", "add", "-b", args["branch"], str(dest), "HEAD")
+    _verify_clone(layout, path, checkout)

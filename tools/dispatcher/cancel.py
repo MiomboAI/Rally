@@ -61,9 +61,19 @@ def withdraw(network, fd, key, project):
         result = dict(request=key, withdrawn=True, ids=[], cancelled_ids=[], draining_ids=[],
                       notice="withdrawn before a destination was selected")
     else:
-        target = route["order"]["target"]
+        target, device = route["order"]["target"], route["device"]
+        # The withdrawal intent was persisted first. Any send past a release
+        # must have observed it or already published the new device here.
+        step = 1
+        while True:
+            try:
+                moved = mailbox.read(fd, key + f".move{step}.released", mailbox.MAX_REPLY)
+            except FileNotFoundError:
+                break
+            target, device = moved["target"], moved["device"]
+            step += 1
         try:
-            if network.members.get(target) != route["device"]:
+            if network.members.get(target) != device:
                 raise ValueError("destination identity changed")
             if target not in network.workers:
                 raise ValueError("original destination is no longer a worker")

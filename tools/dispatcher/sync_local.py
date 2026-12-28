@@ -261,6 +261,13 @@ def repair(home, declarations, actions):
             if action not in plans[harness]:
                 continue
             target, source = plans[harness][action]
+            if target.name == "rally":
+                from . import bundled_skill
+                recorded = bundled_skill.add_missing(home, harness, target, source)
+                if recorded is not None:
+                    if recorded:
+                        linked.setdefault(harness, []).append(action)
+                    continue
             with directory(home, target.parent) as fd:
                 try:
                     os.symlink(source, target.name, dir_fd=fd)

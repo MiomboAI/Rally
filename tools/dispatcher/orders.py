@@ -27,8 +27,8 @@ FIELDS = {*LINEAGE, "task", "project", "kind", "target", "harness", "model", "pr
           "fast", "persistent", "mib", "heavy", "requires", "repo", "worktree", "branch", "resume_id", "agents", "scope", "input_digest", "owner_order", "ultra_authorization"}
 
 
-def arguments(parser):
-    parser.add_argument("--task", required=True, help="the work to perform")
+def arguments(parser, *, task_required=True):
+    parser.add_argument("--task", required=task_required, help="the work to perform")
     for field in ("project", "kind", "harness", "model", "provider", "effort", "repo", "worktree",
                   "branch", "resume-id"):
         parser.add_argument("--" + field)
@@ -225,6 +225,8 @@ def default_model(models, preferred=()):
 
 
 def provider_evidence(config, now):
+    if config.get("login_pool"):
+        return meter.login_evidence(config, now, provider_evidence)
     try:
         evidence = json.loads(Path(config.get("provider_cache") or config["pool_cache"]).read_text())
         age = now - meter.timestamp(evidence["observed_at"])
@@ -248,7 +250,7 @@ def unresolved_model(message, job, config, pools, now):
     node = config.get("node") or config.get("nodes", {}).get(job.get("target"), {})
     for name in declared_pools(node):
         row = pools.get(name, {})
-        failed = config.get("dedicated_pool") == name and row.get("status") == "unavailable"
+        failed = name in (config.get("dedicated_pool"), config.get("login_pool")) and row.get("status") == "unavailable"
         if ((row.get("auth_state") != "signed_out" and not failed) or not isinstance(row.get("harness"), str)
                 or row["harness"] not in compatible_harnesses(job)
                 or (job.get("provider") and row.get("provider") != job["provider"])):
@@ -256,8 +258,8 @@ def unresolved_model(message, job, config, pools, now):
         try:
             meter.configured(config, name, node["ttl"], now)
         except meter.PoolUnavailable as exc:
-            if exc.reason == meter.SIGNED_OUT:
-                return ValueError(f"{row['harness']} {meter.SIGNED_OUT}, {message}")
+            if exc.reason == meter.SIGNED_OUT or exc.reason.startswith("active login "):
+                return ValueError(f"{row['harness']} {exc.reason}, {message}")
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
             if failed and str(exc) == meter.COLLECTOR_UNAVAILABLE:
                 return ValueError(f"{row['harness']} {meter.COLLECTOR_UNAVAILABLE}, {message}")

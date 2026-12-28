@@ -85,6 +85,53 @@ class OperatorCLI(unittest.TestCase):
         self.send.assert_not_called()
         self.assertEqual(list(self.config.parent.iterdir()), [self.config])
 
+    def test_automatic_queue_polls_owner_then_discovers_successor_across_handoff(self):
+        self.roster("node-a", "node-b")
+        calls = {"node-a": 0, "node-b": 0}
+
+        def call(name, msg):
+            calls[name] += 1
+            if name == "node-a":
+                if calls[name] <= 3:
+                    return reply(msg, "queued", automatic=True, blocker="no free slots")
+                return dict(request=msg["request"], destination=name, redirect="node-b")
+            if calls[name] <= 2:
+                # Initial discovery, then the gap between release and adoption.
+                return reply(msg)
+            return reply(msg, "running" if calls[name] == 3 else "succeeded", automatic=True)
+
+        self.call.side_effect = call
+        code, output, errors = self.cli("wait", TASK, "--human", "--interval", ".005", "--timeout", "2")
+        self.assertEqual(code, 0)
+        self.assertIn("succeeded", output)
+        self.assertIn("node-b", output)
+        self.assertEqual(calls, {"node-a": 5, "node-b": 4})
+        self.assertEqual(errors.count("node-a · queued · no free slots"), 1)
+        self.assertIn("Waiting for status from node-a (task has moved to another worker)", errors)
+        self.assertIn("node-b · running", errors)
+        self.assertTrue(all(args[1]["body"] == dict(action="status", task=TASK)
+                            for args, _ in self.call.call_args_list))
+        self.send.assert_not_called()
+
+    def test_automatic_queue_can_move_even_when_last_owner_is_offline(self):
+        self.roster("node-a", "node-b")
+        calls = {"node-a": 0, "node-b": 0}
+
+        def call(name, msg):
+            calls[name] += 1
+            if name == "node-a":
+                if calls[name] == 1:
+                    return reply(msg, "queued", automatic=True)
+                raise OSError("worker asleep")
+            return reply(msg) if calls[name] == 1 else reply(msg, "succeeded")
+
+        self.call.side_effect = call
+        code, output, errors = self.cli("wait", TASK, "--interval", ".005", "--timeout", "2")
+        self.assertEqual((code, errors), (0, ""))
+        self.assertEqual(json.loads(output)["destination"], "node-b")
+        self.assertEqual(calls, {"node-a": 2, "node-b": 2})
+        self.send.assert_not_called()
+
     def test_stopped_tasks_preserve_status_and_exit_nonzero(self):
         for state in ("failed", "held", "cancelled"):
             with self.subTest(state=state):

@@ -63,10 +63,18 @@ function terminalNotice(t) {
 }
 const interactive = t => taskTerminal.available(t) && !terminalNotice(t);
 const cap = row => ["idle","busy","full"].includes(row.state);
-const offering = m => cap(m) && !m.blocker && !m.unreachable && !m.stale_at;
-const workerState = m => m.unreachable ? "offline" : m.blocker ? "blocked" : m.state;
+const machineBlocker = m => m.blocker || (m.pools?.length && m.pools.every(p=>p.blocker) ? m.pools[0].blocker : null);
+const offering = m => cap(m) && !machineBlocker(m) && !m.unreachable && !m.stale_at;
+const workerState = m => m.unreachable ? "offline" : machineBlocker(m) ? "blocked" : m.state;
 const isActive = t => ["running","queued","held"].includes(t.state) || t.draining;
-const needsHelp = t => t.blocker || t.state === "held" || t.state === "failed";
+function waitReason(t) {
+  if (t.state!=="queued") return t.blocker;
+  const reasons = t.rejected||{};
+  const target = reasons[workerOf(t)];
+  const first = Array.isArray(target) ? target[0] : Object.values(reasons).flat()[0];
+  return first || t.blocker;
+}
+const needsHelp = t => waitReason(t) || t.state === "held" || t.state === "failed";
 const phase = t => t.draining ? "draining" : needsHelp(t) && isActive(t) ? "blocked" : t.phase || t.state;
 const titleCase = s => s ? s.charAt(0).toUpperCase()+s.slice(1) : "Unknown";
 const pill = state => `<span class="pill ${esc(state)}">${dot}${esc(titleCase(state))}</span>`;
@@ -142,19 +150,7 @@ function capacityPanel(workers) {
     ${rowName(name,m)}${slots(m)}<span class="numbers">${capacity(m)}</span>${observation(workerState(m),m)}</button>`).join("");
   return panel("Worker capacity", "machines", rows ? `<div class="rows">${rows}</div>` : empty("No workers in the roster.","machine"));
 }
-function machinePanel(machines) {
-  const rows = machines.map(([name,m])=>`<tr class="machine" data-machine="${esc(name)}">
-    <td><button class="name">${rowName(name,m)}</button></td><td>${role(m)}</td>
-    <td>${role(m)==="Worker"?observation(workerState(m),m):"—"}</td>
-    <td class="compact">${capacity(m)}</td><td class="compact">${cap(m)?esc(m.queued):"—"}</td>
-    <td class="compact">${cap(m)?esc(m.load):"—"}</td>
-    <td class="compact">${memory(m)}</td><td>${icon("right")}</td></tr>`).join("");
-  return panel("Fleet members",null,`<div class="table-wrap"><table><thead><tr><th>Machine</th><th>Role</th>
-    <th>State</th><th class="compact">Slots</th><th class="compact">Queued</th><th class="compact">Load</th>
-    <th class="compact">Spare RAM</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`);
-}
 const mib = n => n == null ? null : n + " MiB";
-const memory = m => cap(m) && m.spare_mib != null ? (m.spare_mib/1024).toFixed(1)+" GiB" : "—";
 
 function workflows(tasks,short) {
   const groups = new Map();
@@ -209,7 +205,7 @@ function options() {
 }
 function matches(t) {
   const query = [t.id,t.kind,t.project,t.harness,t.harness_label,t.model,t.source,t.workflow,t.orchestrator,
-    t.group,t.parent_task,workerOf(t),t.state,phase(t)].join(" ").toLowerCase();
+    t.group,t.parent_task,workerOf(t),t.state,phase(t),waitReason(t),t.fallback].join(" ").toLowerCase();
   return (!filters.worker || workerOf(t)===filters.worker) &&
     (!filters.workflow || t.workflow===filters.workflow) &&
     (!filters.agent || t.orchestrator===filters.agent) &&
@@ -230,7 +226,9 @@ function table() {
     <td><div class="row-title">${badge(t.scope==="read-only"?"search":"code", t.scope==="read-only"?"":"violet")}
       <div class="ellipsis"><button class="name ellipsis">${esc(t.project)} · ${esc(titleCase(t.kind))}</button>
       <span class="sub ellipsis"><span class="mono">${esc(t.id.slice(0,8))}</span><span class="mobile-harness"> · ${esc(harness(t))}</span></span></div></div></td>
-    <td>${observation(phase(t),t)}</td><td>${trim(workerOf(t))}</td>
+    <td>${observation(phase(t),t)}
+      ${isActive(t) && waitReason(t) ? `<span class="wait-reason">${esc(waitReason(t))}</span>`:""}
+    </td><td>${trim(workerOf(t))}</td>
     <td class="compact">${trim(t.workflow)}<span class="sub ellipsis">${esc(t.orchestrator||t.source)}</span></td>
     <td class="compact">${trim(harness(t))}<span class="sub ellipsis">${esc(t.model)} · ${esc(t.effort)}</span></td>
     <td class="compact">${elapsed(t)}</td><td>${interactive(t) ?
@@ -253,12 +251,16 @@ function section(title, entries) {
     v!=null && v!=="").map(([k,v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl></section>`;
 }
 const bool = b => b==null ? undefined : b ? "On" : "Off";
-const issue = row => row.blocker || row.fallback ? `<div class="notice">${esc(row.blocker || row.fallback)}
-  ${row.blocker && row.fallback ? `<p>${esc(row.fallback)}</p>`:""}</div>`:"";
+function issue(row) {
+  const reason = waitReason(row);
+  return reason || row.fallback ? `<div class="notice reason">${esc(reason || row.fallback)}
+    ${reason && row.fallback ? `<p>${esc(row.fallback)}</p>`:""}</div>`:"";
+}
 function taskDetails(t) {
   if (!t) return empty(selection?.note || "Looking up task…");
   const v = t.verification, settings = v?.settings;
-  const rejected = Object.entries(t.rejected||{}).map(([name,items])=>[name,items.join(", ")]);
+  const rejected = Object.entries(t.rejected||{}).flatMap(([name,items])=>
+    items.filter(item=>name!==workerOf(t) || item!==waitReason(t)).map(item=>[name,item]));
   const parent = t.parent_task;
   const children = tasks.filter(child=>child.parent_task===t.id);
   const settingsRows = s => [["Harness",s?.harness===t.harness ? harness(t) : s?.harness],["Model",s?.model],["Effort",s?.effort],
@@ -269,8 +271,9 @@ function taskDetails(t) {
     ${interactive(t) ? `<button class="control" id="open-terminal" aria-label="Open terminal">${icon("terminal")}Open ${esc(harness(t))} terminal</button>` : ""}
     ${taskTerminal.available(t) && !interactive(t) ? `<p class="note">${esc(terminalNotice(t))}</p>` : ""}
     ${issue(t)}
-    ${rejected.length ? section("Placement blockers",rejected) : ""}
-    ${section("Placement",[["State",t.state],["Worker",workerOf(t)],["Source",t.source],["Orchestrator",t.orchestrator],
+    ${rejected.length ? section("Other placement blockers",rejected) : ""}
+    ${section("Placement",[["State",t.state],["Worker",workerOf(t)],["Automatic placement",bool(t.automatic)],
+      ["Moved from",t.moved_from],["Corrections",t.revisions||null],["Source",t.source],["Orchestrator",t.orchestrator],
       ["Workflow",t.workflow],["Parent task",parent],["Agent group",t.group!==t.id || t.member>1 ? t.group:null],
       ["Scope",t.scope],["Memory budget",mib(t.mib)],["Attempt",t.generation||"Awaiting placement"]])}
     ${t.workflow?`<button class="text-btn drawer-section" data-flow="${esc(t.workflow)}">See workflow tasks ${icon("right")}</button>`:""}
@@ -286,27 +289,21 @@ function taskDetails(t) {
 function machineDetails(id,m) {
   if (!m) return empty("No current observation for this machine.");
   const canRun = role(m)==="Worker";
-  const summary = canRun && cap(m) ? [["Slots occupied",m.occupied+" / "+m.slots],["Running or reserved",m.active],
-    ["Queued",m.queued],["System load",m.load],["Load threshold",m.max_load],["CPUs",m.cpus],
-    ["Default budget",mib(m.default_mib)],["Per-task limit",mib(m.max_mib)],
-    ["Available to OS",mib(m.available_mib)],["System reserve",mib(m.reserve_mib)],
-    ["Granted since probe",mib(m.pending_mib)],["Spare RAM",memory(m)],["Observed",stamp(m.at)]] : [];
   const last = m.last_known;
   return `<div class="detail-title">${rowName(id,m)}${canRun?observation(workerState(m),m):""}</div>
     ${staleNotice(m)}
+    ${issue({blocker:machineBlocker(m)})}
+    ${canRun?resources.history(m):""}
+    ${canRun?resources.subscriptions(m):""}
+    ${Object.entries(m.provider_blockers||{}).map(([h,b])=>section(h,[["Blocker",b]])).join("")}
+    ${canRun?resources.readings(m):""}
     ${section("Peer",[["Role",role(m)],["Operating system",m.os],["Receiver revision",m.receiver_revision],
-      ["Launcher revision",m.launcher_revision],...summary])}
+      ["Launcher revision",m.launcher_revision]])}
     ${m.receiver_revision && m.launcher_revision && m.receiver_revision!==m.launcher_revision
       ? '<p class="notice">The receiver and launcher revisions differ. Check the worker with rally doctor.</p>' : ""}
-    ${issue(m)}
     ${last ? section("Last known observation",[["Observed",stamp(last.at)],["State",last.state],
       ["Occupied slots",last.occupied+" / "+last.slots]]) : ""}
     ${m.reason?section("Connection",[["Reason",m.reason]]):""}
-    ${Object.entries(m.provider_blockers||{}).map(([h,b])=>section(h,[["Blocker",b]])).join("")}
-    ${(m.pools||[]).map(p=>section(p.harness,[["Model",p.model],["Provider slots",p.provider_slots],
-       ["Local slot limit",p.local_limit],["Worker allocation",p.worker_share],["Reserved",p.reserved],
-       [p.local_limit==null?"Available slots":"Available local slots",offering(m) && !p.blocker ? p.free : "—"],["Blocker",p.blocker],
-       ["Installed",m.current?.[p.harness]],["Latest",m.latest?.[p.harness]]])).join("")}
     ${canRun?`<div class="drawer-section"><button class="control" data-worker="${esc(id)}">View worker tasks ${icon("right")}</button></div>`:
       '<p class="note drawer-section">This peer can submit orders and monitor the fleet. It does not receive work.</p>'}`;
 }
@@ -393,7 +390,7 @@ function render() {
   $("stats").innerHTML = view==="overview" ? stats(workers,active) : "";
   $("panels").className = view==="overview"?"":"single";
   $("panels").innerHTML = view==="overview" ? capacityPanel(workers)+workflows(active,true) :
-    view==="machines" ? machinePanel(all) : view==="workflows" ? workflows(active,false) : "";
+    view==="machines" ? resources.members(all) : view==="workflows" ? workflows(active,false) : "";
   $("activity").hidden = view==="machines";
   $("activity-title").textContent = view==="tasks" ? "Fleet tasks" : "Task activity";
   $("search").value = search;

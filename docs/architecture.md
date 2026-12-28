@@ -94,6 +94,18 @@ Use a stable task-relative key, claim before sending and reconcile a
 pending effect with its destination. The task result constraint alone
 cannot guarantee exactly-once external delivery.
 
+The [sender](../tools/dispatcher/rebalance.py) can reconsider a confirmed
+automatic group before its first reservation. It persists one candidate
+per move. The [old worker](../tools/dispatcher/reassignment.py) serializes
+release with admission, withdrawal and correction. It marks all siblings
+`moved` in one transaction and keeps the original submission for duplicate
+requests. The new worker checks the release with that worker over the
+authenticated connection, including the origin, project, request key,
+successor, IDs and a digest of the exact settings and content. It reuses
+the IDs and records the previous owner. A lost acknowledgement is
+recoverable at the same destination. During an outage an order can wait
+between owners. A sender withdrawal follows durable releases.
+
 Direct orders do not opt into automatic cross-machine replay. A native
 resume stays on the original machine. If a worker becomes initiator-only,
 keep its receipts and reconcile outstanding attempts before moving work.

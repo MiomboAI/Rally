@@ -592,7 +592,8 @@ class PeerOrders(unittest.TestCase):
                 return json.dumps(dict(prepared=args["run"]))
             self.fail(op)
 
-        with patch.object(peer.wire, "invoke", side_effect=invoke):
+        with patch.object(peer.wire, "invoke", side_effect=invoke), \
+                patch.object(peer, "repository", return_value=Path("sample")):
             result = Engine(store, routes, dest.root).cycle()
         self.assertFalse(result["errors"])
         self.assertEqual(store.get(receipt["id"])["state"], "running")

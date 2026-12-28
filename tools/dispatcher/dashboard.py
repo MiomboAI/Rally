@@ -12,14 +12,16 @@ import threading
 import time
 import uuid
 
-from . import (client, dashboard_activity, dashboard_inventory, dashboard_live, dashboard_serve,
-               dashboard_terminal, mailbox, mesh, terminal)
+from . import (client, dashboard_activity, dashboard_inventory, dashboard_live, dashboard_resources,
+               dashboard_serve, dashboard_terminal, mailbox, mesh, terminal)
 
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {"/": ("index.html", "text/html"), "/styles.css": ("styles.css", "text/css"),
           "/terminal.js": ("terminal.js", "text/javascript"), "/app.js": ("app.js", "text/javascript")}
 ASSETS.update({
+    "/resources.js": ("resources.js", "text/javascript"),
+    "/resources.css": ("resources.css", "text/css"),
     "/inventory.js": ("inventory.js", "text/javascript"),
     "/inventory.css": ("inventory.css", "text/css"),
     "/terminal.css": ("terminal.css", "text/css"),
@@ -34,7 +36,7 @@ HARNESS_LABELS = {"codex": "Codex", "claude-code": "Claude Code", "claude": "Cla
                   "kimi-code": "Kimi Code", "pi": "Pi"}
 TASK_FIELDS = """id group member project kind machine target source orchestrator workflow parent_task
     state phase created started finished generation scope mib harness model effort fast persistent
-    draining blocker fallback retry_at""".split()
+    draining blocker fallback retry_at revisions moved_from""".split()
 MACHINE_FIELDS = """machine state role at active queued slots occupied os load available_mib spare_mib pending_mib default_mib
     unreachable blocker reason terminal_stream launcher_revision receiver_revision cpus max_load max_mib reserve_mib
     light_only""".split()
@@ -49,6 +51,8 @@ def fields(row, names):
 
 def public_task(row):
     task = fields(row, TASK_FIELDS)
+    if type(row.get("automatic")) is bool:
+        task["automatic"] = row["automatic"]
     reasons = row.get("rejected")
     if isinstance(reasons, dict):
         task["rejected"] = {name: [r for r in items if isinstance(r, str)]
@@ -64,11 +68,19 @@ def public_task(row):
 
 def public_machine(row):
     machine = fields(row, MACHINE_FIELDS)
+    machine.update(dashboard_resources.numbers(row, dashboard_resources.METRICS))
     if isinstance(row.get("last_known"), dict):
         machine["last_known"] = fields(row["last_known"], ("at", "state", "occupied", "slots"))
     pools = row.get("pools")
     keys = ("harness", "model", "free", "blocker", "reserved", "worker_share", "provider_slots", "local_limit")
-    machine["pools"] = [fields(pool, keys) for pool in pools if isinstance(pool, dict)] if isinstance(pools, list) else []
+    machine["pools"] = []
+    for pool in pools if isinstance(pools, list) else ():
+        if isinstance(pool, dict):
+            public = fields(pool, keys)
+            public.update(dashboard_resources.numbers(pool, dashboard_resources.QUOTA))
+            if isinstance(pool.get("registration_warning"), str):
+                public["registration_warning"] = pool["registration_warning"][:240]
+            machine["pools"].append(public)
     for field in ("current", "latest", "provider_blockers"):
         values = row.get(field)
         machine[field] = ({key: value for key, value in values.items() if isinstance(value, str)}
@@ -111,6 +123,7 @@ class Snapshots:
         self.config, self.interval, self.wait = config, interval, wait
         self.locks = {key: threading.Lock() for key in (False, True)}
         self.cache = {}
+        self.resources = dashboard_resources.History()
         self.activity = dashboard_activity.Activity(interval) if config is not None else None
 
     def close(self):
@@ -145,6 +158,7 @@ class Snapshots:
                 data = snapshot(network, Path.home(), history)
                 if not history:
                     self.activity.annotate(data, public_machine=public_machine, public_task=public_task)
+                    self.resources.attach(data["machines"], time.time())
             raw = self.encode(data)
             self.cache[history] = (time.monotonic(), raw, bool(data.get("refreshing")))
             return raw

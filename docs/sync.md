@@ -30,12 +30,37 @@ Use the actual harness ID and its exact executable basename from the
 adapter. Use `--requires build` for an order that needs the extra
 executable. The worker checks discovery and execute permission in its
 current PATH. The version probe also runs harness version commands.
-Every job with a harness
-implicitly requires its executable. The desk accepts worker probes and
-registration reports up to 120 seconds ahead of its clock to allow for
-clock skew. Missing evidence, larger offsets and observations older than
-the configured TTL block admission. Provider meters and the watchdog
-heartbeat use the observing host's clock and reject future timestamps.
+Every job with a harness requires its executable.
+
+## Choosing what blocks admission
+
+By default `node.sync` enables discovery and repair. Missing skills,
+registration conflicts and stale or missing views show up as warnings
+in the worker's pool report. A coding job can still use an available
+pool. The public warning omits local paths, skill names and server names.
+
+For a harness that needs particular registrations for every job, add
+this field alongside `sync` in the same node.
+
+```json
+{
+  "required_registrations": {"example": ["skill/demo", "server/demo"]}
+}
+```
+
+Use `skill/<name>` for a single root, `skill/0/<name>` for the first
+of multiple roots, and `server/<name>` for an MCP entry. The name must
+match its declaration. A missing registry affects every required server
+in that registry. For a harness that must have a completely clean view,
+use `["*"]` as its list. Repeat the policy on any desk admitting work.
+
+Required registrations need a fresh report matching the current
+declaration. Unknown requirements or incomplete discovery hold the job.
+The desk allows up to 120 seconds of forward clock skew on worker
+probes and registration reports. Missing evidence, larger offsets and
+observations older than the configured TTL block admission for required
+checks. Provider meters and the watchdog heartbeat use the observing
+host's clock and reject future timestamps.
 
 ## Worker files
 
@@ -64,10 +89,32 @@ heartbeat use the observing host's clock and reject future timestamps.
   top-level settings. The worker compares server definitions locally,
   including additions, removals and changes. It neither starts servers
   nor tests their network connections.
-- Repeat the declaration per harness. Omit `sync` or use an empty map
-  on machines outside registration management. Once a node has a
-  nonempty map, a job must have a matching, current and clean view.
+- Repeat the declaration per managed harness. Omit both `sync` and
+  `required_registrations` on machines outside registration management.
   The worker identity must match the node key or its `worker_name`.
+
+## Bundled Rally skill
+
+At receiver startup, a `rally` skill declared under
+`.local/share/rally-tools/releases/<commit>/tools/skills/rally` follows
+the published release selected by `node.launcher`. The receiver uses
+this path in memory and leaves the private configuration file intact.
+Other skill sources keep their declared paths.
+
+On Linux the receiver can also advance an existing bundled link when
+its [inventory receipt](inventory.md) still matches that exact link and
+both releases pass local path and ownership checks. A repaired missing
+bundled link receives a receipt for future upgrades. The CLI installer
+also checks for links it manages in standard discovery directories when
+`--upgrade` or `--rollback` switches releases. It reports the number
+changed in `updated_skills`. Use `--dry-run` to verify a release without
+changing any links.
+
+An unowned, broken or locally changed link stays in place for review.
+An explicit private catalog entry for the same skill and destination
+also prevents automatic replacement.
+On macOS existing registrations stay untouched. The
+[native worker](native-macos.md) still checks its isolated runtime view.
 
 ## Operation and verification
 
@@ -89,9 +136,9 @@ leaves the repair open until fresh discovery can reconcile it.
 
 The automatic action for MCP is limited to an absent registry file.
 Conflicting targets, unknown sources, unexpected registrations and
-changes to existing shared registries require review. A harness with
-these issues is held for manual resolution. No repair ever overwrites,
-prunes or installs software. Check `latest.json` under `samples` and
+changes to existing shared registries require review. These issues pause
+automatic additions for that harness. The maintenance queue only adds
+missing links. Check `latest.json` under `samples` and
 `repairs` for current issues and the corresponding local store for task history.
 On macOS the dispatcher checks for both `session_policy` set to
 `protect-all` and `registration_policy` set to `add-missing` before

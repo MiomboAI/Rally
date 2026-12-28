@@ -16,7 +16,7 @@ if sys.version_info < (3, 11):
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dispatcher import cli_views, client, instructions, mailbox, mesh, orders, packets, result_file, setup_cli, supervision, waiting
+from dispatcher import amend, cli_views, client, instructions, mailbox, mesh, orders, packets, result_file, setup_cli, supervision, waiting
 
 
 class Version(argparse.Action):
@@ -109,6 +109,13 @@ Omit --human for JSON output.""")
     visibility.add_argument("--demo", action="store_true", help="simulate fleet activity and terminals locally without contacting peers")
     submit = sub.add_parser("submit", allow_abbrev=False, help="send a task or parallel group to a worker")
     orders.arguments(submit)
+    preview = sub.add_parser("preflight", allow_abbrev=False,
+                             help="check an order without sending its brief, saving it or starting work")
+    orders.arguments(preview, task_required=False)
+    preview.add_argument("--input", type=Path, help="inspect a private input directory locally")
+    preview.add_argument("--human", action="store_true", help="show reasons for each worker")
+    amend.arguments(sub.add_parser("amend", allow_abbrev=False,
+                                   help="correct your queued task without creating a new order"))
     submit.add_argument("--input", type=Path, help="private input directory, at most 16 MiB")
     submit.add_argument("--key", help="stable request ID for retries (32 lowercase hex digits)")
     listing = sub.add_parser("list", help="all active fleet tasks, paginated")
@@ -158,16 +165,16 @@ Omit --human for JSON output.""")
     packet = args.pop("input", None)
     destination = args.pop("output", None)
     body = None if args["action"] == "receipt" else {k: v for k, v in args.items() if v is not None}
-    if args["action"] == "submit":
+    if args["action"] in ("submit", "preflight"):
         project = project_here(Path.home())
         if project:
             body.setdefault("project", project)
         try:
-            orders.validate(orders.body(body))
+            orders.validate(orders.body(dict({"task": "preview"}, **body)))
         except ValueError as exc:
             parser.error(str(exc))
     os.umask(0o077)
-    if args["action"] == "submit":
+    if args["action"] in ("submit", "amend"):
         print("Request ID " + key, file=sys.stderr, flush=True)
     try:
         if args["action"] in ("init", "doctor", "version"):
@@ -198,7 +205,10 @@ Omit --human for JSON output.""")
             peer.serve(config, mesh.ROOT)
             return 0
         if packet is not None:
-            body["input_digest"] = packets.stage(Path.home(), key, packet)
+            if args["action"] == "preflight":
+                body["input_digest"] = packets.digest(packets.capture(packet))
+            else:
+                body["input_digest"] = packets.stage(Path.home(), key, packet)
         result = client.send(mesh.Mesh(config, wait), Path.home(), key, body)
         if destination is not None:
             result = result_file.save(destination, args["task"], result)
@@ -210,7 +220,7 @@ Omit --human for JSON output.""")
         print(cli_views.render("error", error) if human else json.dumps(error), file=sys.stderr)
         return 75 if isinstance(exc, supervision.AlreadyRunning) else 1
     print(output)
-    return 2 if result.get("pending") else int("error" in result)
+    return 2 if result.get("pending") else int("error" in result or result.get("ready") is False)
 
 
 if __name__ == "__main__":

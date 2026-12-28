@@ -38,6 +38,45 @@ multiple repositories. For a single task, `--worktree NAME --branch BRANCH`
 selects an existing linked checkout on that branch. No launch helper, remote
 shell, per-project configuration or separate approval is required.
 
+## Check an order before submitting
+
+```sh
+rally preflight --project sample --scope read-only --mib 2048 --human
+rally preflight --project sample --repo sample --target node-a --human
+```
+
+Use the same placement options as `submit`. The brief is optional. Rally
+sends only the project and placement hints to workers, checks any input
+locally, and leaves the outbox and queues untouched. A named target limits
+the query to that worker. Exit 0 means at least one match is ready for a
+task now. Exit 1 means blocked or invalid. The check reserves no resources.
+Agents in a group can start at different times.
+
+The preview distinguishes checkout ambiguity, model and capability
+availability, memory, worker slots, load and provider limits. It reports
+the best compatible destination even when it is busy. The destination
+checks again on submission and before launch. A queued receipt can carry
+a blocker immediately. A worker with multiple canonical clones needs
+`--repo NAME` to identify one.
+
+## Correct a queued task
+
+```sh
+rally amend "$task_id" --repo sample
+rally status "$task_id" --human
+```
+
+Run this from the submitting peer and original project context. Correct
+one task at a time with `--repo`, `--mib`, `--model`, `--provider`, `--effort`
+or repeated `--requires` (replaces the requirement list). The worker records
+the change and increments `revisions`. The original request, task ID, brief
+and input are preserved. An existing worktree keeps its repository.
+A reservation in progress, a launch claim or a saved session prevents
+correction. Failed preparation with no launch claim can be corrected.
+To recover a lost reply, repeat the identical correction with
+`--key` and the printed amendment request ID. Check status to see the
+current task settings. The original submission receipt stays unchanged.
+
 ## Review a private packet with six agents
 
 Set `harness`, `model` and `packet` to the requested adapter, exact model ID
@@ -94,6 +133,19 @@ order at the original destination. If automatic placement failed before
 a route was chosen, `receipt` tries placement again. The client retries a
 pending delivery once. An initiator-only peer can recover with `receipt`
 from the CLI. Use the original project context for confined work.
+
+For automatic orders with a specified or inferred project, the sender's
+`rally serve` checks for a ready alternative while the original worker is
+blocked. A CLI-only sender can do the same with `receipt`. A move keeps all
+task IDs and settings together. It requires new receivers at both ends and
+proof of release from the previous worker. A missing response never proves
+release. During a transfer, check the original receipt if status is between
+owners. The old and new workers must be able to communicate.
+
+A named target, an existing worktree, a correction or a reservation of any
+group member keeps the group on its worker. Orders accepted by older releases
+also stay on their worker. An automatic order never revisits a prior owner.
+Use `status` for the current worker and `moved_from` for the previous one.
 
 If preparation repeatedly fails, the worker retries after 15 seconds
 and doubles the delay up to 15 minutes. See the blocker and `retry_at`
@@ -181,8 +233,9 @@ retried with the same task ID.
 
 To stop delivery while waiting for a task ID, use `cancel --request`.
 The sender records withdrawal before contacting any worker. A request
-with no chosen destination stops locally. For a pinned route, withdrawal
-is confirmed only when the original worker records it. Until then work
+with no chosen destination stops locally. After a confirmed release the
+sender follows the saved transfer and withdraws at the new destination.
+For a pinned route, the original worker must record the withdrawal. Until then work
 already sent might still start. On exit code 2 use
 `rally receipt "$request_id"` to repeat withdrawal. The local
 outbox service also retries interactive withdrawals. Neither retry

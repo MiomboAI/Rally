@@ -115,7 +115,7 @@ def install(*, dry_run=False, upgrade=False, rollback=None):
     if rollback is not None and (not old or not (releases / revision).is_dir()):
         raise ValueError("Rollback requires an installed CLI and an existing saved release for that commit.")
     if old and old != target and not (upgrade or rollback):
-        raise ValueError("A different Rally revision is installed. Use --upgrade to switch the CLI only.")
+        raise ValueError("A different Rally revision is installed. Use --upgrade to switch the CLI and managed Rally skill.")
     result = dict(ok=True, revision=revision, command=str(alias if use_alias else link),
                   launcher=str(target.parents[1] / "fh-run"), dry_run=dry_run, previous=old.parents[1].name if old else None)
     if not use_alias:
@@ -148,6 +148,10 @@ def install(*, dry_run=False, upgrade=False, rollback=None):
         if use_alias:
             alias.parent.mkdir(mode=0o700, exist_ok=True)
             switch(alias, previous_alias, link)
+        if old and old != target and platform.system() == "Linux":
+            from dispatcher import bundled_skill
+            node = dict(role="worker", os="Linux", launcher=result["launcher"])
+            result["updated_skills"] = bundled_skill.reconcile(home, node, previous=old.parents[1])
     finally:
         os.close(fd)
     result["next"] = "rally doctor" if (home / ".local/state/rally/config.json").is_file() else "rally init --help"
@@ -158,8 +162,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="verify the checkout and show planned paths without writing")
     action = parser.add_mutually_exclusive_group()
-    action.add_argument("--upgrade", action="store_true", help="switch the CLI to this revision, keeping previous releases")
-    action.add_argument("--rollback", metavar="COMMIT", help="switch the CLI to a verified saved release by full commit ID")
+    action.add_argument("--upgrade", action="store_true", help="switch the CLI and managed Linux skill, keeping previous releases")
+    action.add_argument("--rollback", metavar="COMMIT", help="restore the CLI and managed Linux skill by full commit ID")
     args = parser.parse_args()
     os.umask(0o077)
     try:

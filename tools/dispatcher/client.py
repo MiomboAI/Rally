@@ -9,101 +9,8 @@ import os
 import stat
 import time
 
-from . import cancel, mailbox, mesh, orders, packets, scope
-
-
-def _budget(order, report, floor_mib):
-    """Older workers advertise just their default. Never shrink it to the floor."""
-    if "mib" in order:
-        return order["mib"]
-    if report.get("memory_blocker"):
-        raise ValueError(report["memory_blocker"])
-    worker_mib = report.get("order_mib", report.get("default_mib", 1024))
-    scope.validate_mib(worker_mib)
-    return max(worker_mib, floor_mib)
-
-
-def _pool_exclusion(pool):
-    """Unlike a busy pool, this pool cannot recover as current tasks finish."""
-    if reason := pool.get("capability_blocker") or pool.get("capacity_error"):
-        return reason
-    if pool.get("worker_share") == 0:
-        reason = pool.get("blocker") or ""
-        return reason if reason.startswith("worker share is zero") else "worker share is zero"
-
-
-def placement(load, order, floor_mib=0):
-    """Choose the model first, even when all pools offering it are full."""
-    candidates = {name: row for name, row in load.items() if row.get("state") in ("idle", "busy", "full")}
-    compatible = orders.compatible_harnesses(order)
-    choices = [(name, pool) for name, row in candidates.items() for pool in row.get("pools", [])
-               if pool["harness"] in compatible
-               and (not order.get("provider") or pool.get("provider") == order["provider"])
-               and (not order.get("model") or pool["model"] == order["model"])]
-    if not candidates:
-        reasons = [name + ": " + str(row.get("reason") or row.get("blocker") or row.get("state"))
-                   for name, row in load.items()]
-        raise ValueError("no reachable execution worker (" + ", ".join(reasons) + ")")
-    harnesses = {p["harness"] for _, p in choices}
-    harness = order.get("harness") or (orders.DEFAULT_HARNESS if orders.DEFAULT_HARNESS in harnesses
-                                       else min(harnesses, default=None))
-    models = {p["model"] for _, p in choices if p["harness"] == harness}
-    preferred = {row["best_models"][harness] for row in candidates.values() if harness in row.get("best_models", {})}
-    if order.get("provider"):
-        preferred.clear()
-    model = order.get("model") or (orders.default_model(models, preferred) if preferred or models else None)
-
-    # Once saved, a route is immutable. Exclude incompatible workers
-    # before ranking transient load, so an idle peer cannot strand work.
-    eligible, rejected = {}, {}
-    for name, row in candidates.items():
-        matching = [p for n, p in choices if n == name and (p["harness"], p["model"]) == (harness, model)]
-        exclusions = [_pool_exclusion(pool) for pool in matching]
-        try:
-            memory = _budget(order, row, floor_mib)
-        except ValueError as exc:
-            rejected[name] = str(exc)
-            continue
-        if not matching:
-            reason = (row.get("provider_blockers", {}).get(harness) or row.get("blocker")
-                      or "no pool for the selected harness and model")
-        elif all(exclusions):
-            reason = ", ".join(dict.fromkeys(exclusions))
-        elif not row.get("project_available", True):
-            reason = "project checkout unavailable"
-        elif row.get("os") == "Darwin" and (order.get("input_digest")
-                or order.get("resume_id") or order.get("scope") == "read-only" or order.get("persistent")):
-            reason = "native worker cannot serve this workspace or mode"
-        elif row.get("max_mib", memory) < memory:
-            reason = f"requested {memory} MiB exceeds worker limit of {row['max_mib']} MiB"
-        elif order.get("kind", "coding").casefold() in {k.casefold() for k in row.get("deny", [])}:
-            reason = "work kind unavailable"
-        elif order.get("heavy") and row.get("light_only") is not False:
-            reason = "light work only"
-        elif missing := set(order.get("requires", [])) - set(row.get("capabilities", [])):
-            reason = "missing capabilities " + ", ".join(sorted(missing))
-        else:
-            ready = any(not blocked and p["free"] > 0 and not p.get("blocker")
-                        for p, blocked in zip(matching, exclusions))
-            capacity = (row["occupied"] < row["slots"] and not row.get("blocker")
-                        and row.get("spare_mib", 0) >= memory)
-            eligible[name] = (not (ready and capacity), not ready, not capacity,
-                              row["queued"], row["occupied"], row.get("load") or 0, name)
-            continue
-        rejected[name] = reason
-    if not eligible:
-        reasons = [name + ": " + str(reason) for name, reason in rejected.items()]
-        reasons.extend(name + ": " + str(row.get("reason") or row.get("blocker") or row.get("state"))
-                       for name, row in load.items() if name not in candidates and row.get("role") != "initiator-only")
-        raise ValueError("no compatible worker (" + ", ".join(reasons) + ")")
-    result = dict(order, target=min(eligible, key=eligible.get))
-    if floor_mib:
-        result["mib"] = _budget(order, candidates[result["target"]], floor_mib)
-    if harness:
-        result["harness"] = harness
-    if model:
-        result["model"] = model
-    return result
+from . import amend, cancel, mailbox, mesh, orders, packets, preflight, rebalance
+from .preflight import _budget, placement
 
 
 def remember(home, project, reports):
@@ -206,6 +113,8 @@ def live(network, home, request):
         if action == "status" and "task" in result or action == "result" and "result" in result:
             return result
     task = request["body"].get("task")
+    if action == "status" and any(row.get("redirect") for row in reports.values()):
+        return dict(error="task is changing workers, check the original receipt", unavailable=missing)
     if action in ("status", "result") and _local_request(home, request.get("project", ""), task):
         return dict(error=f"{task} is a local request ID. Use a task ID for rally {action}.",
                     fallback=f"Run rally receipt {task} to recover the task IDs or retry pending delivery.",
@@ -221,6 +130,10 @@ def send(network, home, key, body):
     if not isinstance(key, str) or not mailbox.KEY.fullmatch(key):
         raise ValueError("expected a stable 32-character lowercase hex request ID")
     project = mailbox.local_project(home)
+    if body is not None and body["action"] == "preflight":
+        return preflight.inspect(network, home, key, orders.body(body))
+    if body is not None and body["action"] == "amend":
+        return amend.send(network, key, project, body)
     if body is not None and body["action"] == "cancel":
         if set(body) != {"action", "task"}:
             raise ValueError("specify one task or request ID")
@@ -261,17 +174,17 @@ def send(network, home, key, body):
         if withdrawing or cancel.requested(fd, key):
             return cancel.withdraw(network, fd, key, project)
         try:
-            return mailbox.read(fd, key + ".accepted", mailbox.MAX_REPLY)
+            accepted = mailbox.read(fd, key + ".accepted", mailbox.MAX_REPLY)
         except FileNotFoundError:
             pass
+        else:
+            return rebalance.advance(network, home, project, fd, key, accepted)
         try:
             route = mailbox.read(fd, key + ".route", mailbox.MAX_REQUEST)
         except FileNotFoundError:
             selected = original
             target = original.get("target")
-            fields = ("project", "repo", "kind", "requires", "heavy", "mib")
-            query = {k: original[k] for k in fields if k in original}
-            hint = dict(request=key, project=project, body=dict(action="load", placement=True, **query))
+            hint = preflight.hint(key, project, original)
             if target and "device" in saved and network.members.get(target) != saved["device"]:
                 return dict(request=key, target=target, pending=True, blocker="destination identity changed",
                             fallback="retaining the original destination to prevent delivery to another device")
@@ -323,6 +236,8 @@ def send(network, home, key, body):
             return dict(request=key, pending=True, target=target, blocker="destination is now initiator-only",
                         fallback="preserving the original route until its receipt can be recovered")
         message = dict(request=key, project=project, target=target, body=selected)
+        if not original.get("target") and not original.get("worktree") and original.get("project"):
+            message["automatic"] = True
         if "input_digest" in selected:
             message["bundle"] = json.loads(packets.fetch(home, project, key))
         # The worker commits (source, key) with the entire group. Retrying after a
@@ -345,6 +260,8 @@ def send(network, home, key, body):
             return dict(result, request=key, target=target, error=result.get("error", "invalid receipt"))
         if "id" not in result and "error" not in result:
             raise ValueError("missing task ID from destination")
+        if message.get("automatic"):
+            rebalance.track(fd, key, result)
         try:
             mailbox.publish(fd, key + ".accepted", result, mailbox.MAX_REPLY)
         except FileExistsError:

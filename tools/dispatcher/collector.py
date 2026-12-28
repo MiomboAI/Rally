@@ -1,4 +1,4 @@
-"""Read a dedicated account's Codex app-server observations. Never start a thread or turn."""
+"""Read the active Codex app-server observations. Never start a thread or turn."""
 from __future__ import annotations
 
 import fcntl
@@ -15,10 +15,11 @@ from .placement import number
 
 HARNESS = "codex"
 SOURCE = "rally-dedicated-v1"
+LOGIN_SOURCE = "rally-login-v1"
 
 
-def location(path):
-    return path.absolute().with_name(path.name + ".meter")
+def location(path, *, active=False):
+    return path.absolute().with_name(path.name + (".login" if active else ".meter"))
 
 
 class ObservationError(ValueError):
@@ -90,13 +91,13 @@ def observe(reader):
         return dict(harness=HARNESS, auth_verified=False, auth_state="signed_out",
                     model_verified=False, status="unavailable", windows=[])
     if account.get("type") != "chatgpt":
-        raise ObservationError("Dedicated collection requires a ChatGPT login in this account.")
+        raise ObservationError("Collection requires an active ChatGPT login.")
     limits = reader.call("account/rateLimits/read")
     buckets = limits.get("rateLimitsByLimitId")
     bucket = buckets.get(HARNESS) if buckets else limits.get("rateLimits")
     if not isinstance(bucket, dict) or bucket.get("limitId") not in (None, HARNESS):
         raise ObservationError("Missing Codex quota bucket.")
-    exhausted = bucket.get("rateLimitReachedType") is not None
+    exhausted = bucket.get("rateLimitReachedType") is not None or limits.get("ordinaryUsageAllowed") is False
     windows = []
     for key in ("primary", "secondary"):
         reading = bucket.get(key)
@@ -138,15 +139,15 @@ def publish(fd, name, pool_id, data):
     except FileNotFoundError:
         mailbox.publish(fd, name, data, mailbox.MAX_REQUEST)
     else:
-        if not isinstance(previous, dict) or previous.get("source") != SOURCE or set(previous.get("pools", {})) != {pool_id}:
-            raise ValueError("The dedicated meter path is occupied by another file.")
+        if not isinstance(previous, dict) or previous.get("source") != data["source"] or set(previous.get("pools", {})) != {pool_id}:
+            raise ValueError("The collector path is occupied by another file.")
         temp = ".meter-" + uuid.uuid4().hex
         mailbox.publish(fd, temp, data, mailbox.MAX_REQUEST)
         os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
         os.fsync(fd)
 
 
-def collect(fd, path, pool_id):
+def collect(fd, path, pool_id, *, local_slots=None):
     started = time.time()
     try:
         row = probe(path.parent)
@@ -159,17 +160,26 @@ def collect(fd, path, pool_id):
         # Invalidate a prior positive observation immediately. Never log raw replies or account data.
         row = dict(harness=HARNESS, auth_verified=False, model_verified=False, status="unavailable", windows=[])
         reason = str(exc) if isinstance(exc, ObservationError) else "Cannot confirm Codex observations. Check CLI and login."
-    publish(fd, path.name, pool_id, dict(source=SOURCE, observed_at=started, pools={pool_id: row}))
+    source = LOGIN_SOURCE if local_slots is not None else SOURCE
+    publish(fd, path.name, pool_id, dict(source=source, observed_at=started, pools={pool_id: row}))
     if reason:
         return dict(ok=False, error=reason)
-    return dict(ok=True, observed_at=started, model=row["model"], local_limit=meter.DEDICATED_LIMIT, provider_slots=None)
+    return dict(ok=True, observed_at=started, model=row["model"], local_limit=local_slots or meter.DEDICATED_LIMIT,
+                provider_slots=None)
 
 
 def run(config, config_path, *, watch):
     pool_id = config.get("dedicated_pool")
-    path = location(config_path)
+    active = bool(config.get("login_pool"))
+    path = location(config_path, active=active)
     node = config.get("node", {})
-    if (platform.system() != "Linux" or node.get("os") != "Linux" or not pool_id
+    local_slots = None
+    if active:
+        if platform.system() != "Linux" or config.get("login_cache") != str(path):
+            raise ValueError("Use the active-login collector beside its Linux worker roster.")
+        pool_id = config["login_pool"]
+        local_slots = meter.login_slots(config)
+    elif (platform.system() != "Linux" or node.get("os") != "Linux" or not pool_id
             or node.get("pools") != {HARNESS: pool_id} or node.get("pool")
             or config.get("pool_cache") != str(path) or config.get("shares") or config.get("provider_cache") is not None):
         raise ValueError("Use a worker roster created with --dedicated. Shared pools need their own measured meter.")
@@ -179,13 +189,13 @@ def run(config, config_path, *, watch):
     try:
         info = os.fstat(fd)
         if info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise ValueError("Dedicated collection requires an owned private roster directory (0700).")
+            raise ValueError("Collection requires an owned private roster directory (0700).")
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError("Another collector is using this directory.") from None
         while True:
-            result = collect(fd, path, pool_id)
+            result = collect(fd, path, pool_id, local_slots=local_slots)
             print(json.dumps(result), flush=True)
             if not watch:
                 return int(not result["ok"])

@@ -82,6 +82,11 @@ Omit `--human` for JSON. Omit `--target` for automatic placement or add
 the best current model for the harness and maximum effort. A busy pool
 cannot lower the requested settings. Local development stays independent.
 
+Run `rally preflight --project sample --human` to see where an order
+would fit and what would block it. Correct an ambiguous checkout on your
+own queued task with `rally amend TASK_ID --repo NAME`. Automatic orders
+can move as a group before their first reservation. Named targets stay put.
+
 | Goal | Guide |
 | --- | --- |
 | Learn the terms | [Glossary](docs/glossary.md) |

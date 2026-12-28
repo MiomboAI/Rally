@@ -13,7 +13,7 @@ from . import mailbox, mesh
 FINISHED = frozenset(("succeeded", "failed", "held", "cancelled"))
 
 
-def _poll(network, task, owner, deadline):
+def _poll(network, task, owner, deadline, *, movable=False):
     """Find a task once. An unrelated slow peer must not delay an answer."""
     request = dict(request=uuid.uuid4().hex, project=mailbox.local_project(Path.home()),
                    body=dict(action="status", task=task))
@@ -26,7 +26,9 @@ def _poll(network, task, owner, deadline):
                 raise ValueError(row.get("reason") or "worker did not confirm status")
             if row.get("destination") != name or row.get("request") != request["request"]:
                 raise ValueError(row.get("error") or "unconfirmed status reply")
-            if row.get("error") == "unknown task" and owner is None:
+            if row.get("redirect"):
+                raise ValueError("task has moved to another worker")
+            if row.get("error") == "unknown task" and name != owner:
                 row = None
             elif (row.get("error") or not isinstance(row.get("task"), dict)
                   or row["task"].get("id") != task):
@@ -38,9 +40,12 @@ def _poll(network, task, owner, deadline):
 
     # Use only bounded, read-only RPCs. A late reply can never commit or
     # resend work. Never join a stalled peer beyond the caller's deadline.
-    pending = {owner} if owner else set(network.workers)
-    for name in pending:
-        threading.Thread(target=read, args=(name,), daemon=True).start()
+    def start(workers):
+        for name in workers:
+            threading.Thread(target=read, args=(name,), daemon=True).start()
+        return set(workers)
+
+    pending = start({owner} if owner else network.workers)
     unavailable = {}
     while pending:
         try:
@@ -54,6 +59,10 @@ def _poll(network, task, owner, deadline):
             return row
         if error:
             unavailable[name] = error
+            if name == owner and movable and time.monotonic() < deadline:
+                # A release may precede adoption. Only a matching status from
+                # an enrolled worker can establish the new owner.
+                pending = start(set(network.workers) - {owner})
     return dict(unavailable=unavailable)
 
 
@@ -69,12 +78,13 @@ def wait(config, task, *, timeout, interval, peer_wait, progress=None):
             network = mesh.Mesh(config, min(peer_wait, remaining))
             if not network.workers:
                 return 1, dict(task_id=task, error="no workers in this roster", fallback="check rally doctor")
-            reply = _poll(network, task, owner, deadline)
+            movable = last is not None and last.get("state") == "queued" and last.get("automatic") is True
+            reply = _poll(network, task, owner, deadline, movable=movable)
             unavailable = reply.get("unavailable", {})
             if "task" in reply:
                 last = reply["task"]
-                owner = reply["destination"]
                 state = last.get("state")
+                owner = reply["destination"]
                 if state in FINISHED:
                     return int(state != "succeeded"), reply
                 if state not in ("running", "queued"):

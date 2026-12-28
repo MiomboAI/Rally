@@ -83,6 +83,39 @@ access, private catalogs and how to review a change before applying it.
   and saved-session identifiers. A live terminal can show private text
   printed by the harness. Keep its contents and any copies private.
 
+## Diagnose a queued task
+
+Open **Tasks** and filter by **Queued**. The status column shows the
+first reason the selected worker gave. Select the task to see any other
+blockers, the fallback plan, the next retry, its memory budget and the
+worker assigned to it. Corrected or moved tasks also show the correction
+count or previous worker when reported. The dashboard leaves placement
+and queue changes to the [CLI](requests.md).
+
+Open **Machines** and select that worker.
+
+- Compare **Sessions** with the host limit and the one-minute **Load**
+  with its own limit. CPU busy time is a separate percentage. Workers
+  that track stall time also report how often tasks waited for CPU,
+  memory or I/O over the last minute.
+- Check **RAM available**, **Swap used** and **Spare RAM**. Spare RAM
+  accounts for the system reserve and memory granted since the probe.
+  Compare it with the task budget and any per-task limit.
+- Each subscription shows the percentage left in its most constrained
+  window, when that window resets and when the reading expires. Times
+  use the browser’s time zone. **Stale** marks expired readings. A dash
+  or **Unreported** means the worker did not supply a current value.
+  Local slot limits describe host capacity. Provider slots appear only
+  when the worker reports a provider limit. A registration advisory
+  alone does not block a task.
+
+**Resource history** uses fresh worker probes from active dashboard
+refreshes. The dashboard server keeps the latest 120 distinct samples
+per worker for up to an hour in memory. Tabs share them until the server
+restarts. Long pauses leave gaps in the charts. An offline worker’s
+charts show the last observation and its timestamp. The dashed line
+marks the worker’s load limit.
+
 ## Choose trusted dashboard hosts
 
 Live terminals are off by default. To allow a dashboard on `laptop-a`,
