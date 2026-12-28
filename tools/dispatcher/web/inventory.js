@@ -338,7 +338,7 @@ function inventoryPage() {
   }
   function sample() {
     const machines={};
-    const names=["atlas","birch","cobalt","delta","studio","ember"];
+    const names=["desktop-1","home-pc-1","office-pc","laptop-1","my-macbook","home-server"];
     const clients=[["Editor","Console"],["Editor","Console"],["Editor"],["Console"],["Editor","Console"]];
     const catalog=[
       ["capability","Container runtime","27.4","rramr"],["capability","Git","2.48","rrrrr"],
@@ -367,7 +367,7 @@ function inventoryPage() {
       }
       machines[names[i]]={os:i===4?"macOS":"Linux",at:Date.now()/1000,rows};
     });
-    return {machines,unavailable:{ember:"Machine offline"},demo:true,writable:true,changes:[]};
+    return {machines,unavailable:{"home-server":"Machine offline"},demo:true,writable:true,changes:[]};
   }
   function simulate(change) {
     const {machine,kind,name,harness,action}=change;
