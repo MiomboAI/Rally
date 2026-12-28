@@ -2,7 +2,7 @@
 
 Follow worker load, tasks and workflows in a browser. On trusted hosts,
 the dashboard can also show and steer Rally tasks running on Linux
-or macOS. An initiator-only peer can host the dashboard.
+or macOS. An initiator-only peer can host the dashboard and send tasks.
 
 ## Private HTTPS on the tailnet
 
@@ -29,6 +29,45 @@ can still inspect shared fleet metadata. Tagged hosts and hosts without
 an identifiable user owner only offer metadata. For a terminal, run the
 dashboard on an untagged device owned by your Tailscale account, add
 that device to the worker’s `terminal_hosts`, and open its private URL.
+
+## Send a task from the dashboard
+
+Browser submission is off by default. To enable it for this run, start
+the dashboard on a trusted, enrolled machine you own.
+
+```sh
+rally dashboard --allow-submit
+```
+
+Open the printed private HTTPS address with the Tailscale login that
+owns the host. Only that login can preview and send work. Other viewers
+keep their usual access. The option is unavailable with `--local` and
+`--demo`. It grants no terminal or inventory permissions.
+Use a host where you trust every local user and process. The worker sees
+the enrolled host as the sender, just as it does for CLI orders.
+
+1. Choose **New task**. Enter the project name and, if it has several
+   checkouts, the repository name. Leave the agent and worker on
+   **Automatic** or choose one explicitly.
+2. Keep **Read only** for a Linux review. Choose **Allow edits** for a
+   fresh worktree on Linux or macOS. Enter the task in your browser.
+3. Choose **Preview placement**. Rally checks current worker reports
+   without sending the task text, reserving capacity or creating an
+   order. If no worker is ready, open **Worker checks** and try again
+   after resolving the blockers.
+4. Check the proposed placement, then choose **Send task** within five
+   minutes. This submits one real task using the worker’s provider
+   account. Automatic placement checks again and can choose a different
+   machine. A named worker stays fixed. If capacity changes, a task can
+   still queue. Choose **View task** to follow it.
+
+The dashboard host sends the order and keeps the private outbox. Save
+the request ID. If delivery is pending or the reply is lost, use **View
+receipt** and run `rally receipt REQUEST_ID` on that host to recover or
+retry the same order. Sending a new task creates a separate order.
+When available, tab storage keeps only the sending machine and request ID
+during recovery, never the brief. Use the [CLI](requests.md) on the
+dashboard host to collect private results or send files and task groups.
 
 ## Local browser and demo
 
@@ -89,8 +128,8 @@ Open **Tasks** and filter by **Queued**. The status column shows the
 first reason the selected worker gave. Select the task to see any other
 blockers, the fallback plan, the next retry, its memory budget and the
 worker assigned to it. Corrected or moved tasks also show the correction
-count or previous worker when reported. The dashboard leaves placement
-and queue changes to the [CLI](requests.md).
+count or previous worker when reported. To change a queued task, use
+the [CLI](requests.md#correct-a-queued-task) on its sending machine.
 
 Open **Machines** and select that worker.
 

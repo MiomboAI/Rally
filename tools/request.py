@@ -98,11 +98,14 @@ Omit --human for JSON output.""")
     instructions.arguments(sub)
     sub.add_parser("serve", help="serve as a worker or retry the local outbox on an initiator-only peer")
     load = sub.add_parser("load", help="show fleet roles and query worker capacity concurrently")
-    web = sub.add_parser("dashboard", help="show fleet activity and optional task terminals over Tailscale Serve",
+    web = sub.add_parser("dashboard", allow_abbrev=False,
+                         help="show fleet activity and optional task controls over Tailscale Serve",
                          description="Live terminals require the dashboard owner's Tailscale login over HTTPS "
                                      "and a Linux or macOS worker that trusts this host via terminal_hosts.")
     web.add_argument("--port", type=int, default=8765, help="loopback port, or 0 for an available port")
     web.add_argument("--interval", type=int, default=10, help="refresh interval in seconds (default 10)")
+    web.add_argument("--allow-submit", action="store_true",
+                     help="allow this host's Tailscale owner to preview and send tasks over private HTTPS")
     visibility = web.add_mutually_exclusive_group()
     visibility.add_argument("--local", action="store_true", help="show live metadata only over loopback HTTP")
     visibility.add_argument("--https-port", type=int, help="dedicated Tailscale Serve port (default first free of 443, 8443, 9443)")
@@ -198,7 +201,7 @@ Omit --human for JSON output.""")
             # terminates just this process instead of its whole group.
             signal.signal(signal.SIGTERM, signal.default_int_handler)
             dashboard.run(config, port=args["port"], interval=args["interval"], wait=wait,
-                          local=args["local"], https_port=args["https_port"])
+                          local=args["local"], https_port=args["https_port"], allow_submit=args["allow_submit"])
             return 0
         if args["action"] == "serve":
             from dispatcher import peer

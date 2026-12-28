@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 
-from . import (client, dashboard_activity, dashboard_inventory, dashboard_live, dashboard_resources,
+from . import (client, dashboard_activity, dashboard_dispatch, dashboard_inventory, dashboard_live, dashboard_resources,
                dashboard_serve, dashboard_terminal, mailbox, mesh, terminal)
 
 
@@ -20,6 +20,8 @@ WEB = Path(__file__).with_name("web")
 ASSETS = {"/": ("index.html", "text/html"), "/styles.css": ("styles.css", "text/css"),
           "/terminal.js": ("terminal.js", "text/javascript"), "/app.js": ("app.js", "text/javascript")}
 ASSETS.update({
+    "/dispatch.js": ("dispatch.js", "text/javascript"),
+    "/dispatch.css": ("dispatch.css", "text/css"),
     "/resources.js": ("resources.js", "text/javascript"),
     "/resources.css": ("resources.css", "text/css"),
     "/inventory.js": ("inventory.js", "text/javascript"),
@@ -191,6 +193,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/active" and code == 200:
             # The metadata cache is shared across viewers, their login is not.
             self.send_header("X-Rally-Terminals", dashboard_terminal.access(self.server, self.headers))
+            self.send_header("X-Rally-Dispatch", "1" if self.can_dispatch() else "0")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -203,17 +206,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def can_dispatch(self):
+        return (self.server.dispatch is not None and self.server.snapshots.config is not None
+                and dashboard_terminal.viewer(self.server, self.headers))
+
     def do_POST(self):
         def error(code, message):
             self.reply(code, "application/json", json.dumps(dict(error=message)).encode())
-        if self.path not in ("/api/terminal", "/api/inventory"):
+        dispatch = self.path in ("/api/dispatch/preflight", "/api/dispatch/submit")
+        if not dispatch and self.path not in ("/api/terminal", "/api/inventory"):
             return error(405, "Unsupported operation.")
-        if not dashboard_terminal.authorized(self.server, self.headers):
+        if not dashboard_terminal.authorized(self.server, self.headers) or (dispatch and not self.can_dispatch()):
             return error(403, "Open the private HTTPS dashboard as the dashboard host’s Tailscale owner.")
+        # Allow for JSON escaping of a valid 16 KiB task. Other controls keep
+        # their existing lower limit.
+        limit = 51200 if self.path == "/api/dispatch/submit" else 25600
         lengths = self.headers.get_all("Content-Length", [])
         if ("Transfer-Encoding" in self.headers or self.headers.get_all("Content-Type") != ["application/json"]
                 or len(lengths) != 1 or len(lengths[0]) > 5 or not lengths[0].isascii()
-                or not lengths[0].isdigit() or not 0 < int(lengths[0]) <= 25600):
+                or not lengths[0].isdigit() or not 0 < int(lengths[0]) <= limit):
             return error(400, "Expected a bounded JSON request.")
         try:
             self.connection.settimeout(5)
@@ -223,6 +234,17 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(raw.decode())
         except (OSError, ValueError, RecursionError):
             return error(400, "Invalid JSON request.")
+        if dispatch:
+            try:
+                if self.path == "/api/dispatch/preflight":
+                    status, result = self.server.dispatch.preview(data)
+                else:
+                    status, result = self.server.dispatch.submit(data)
+            except (AttributeError, *mesh.ERRORS):
+                if self.path == "/api/dispatch/preflight":
+                    return error(503, "Placement unavailable. Check the dashboard host and run rally doctor.")
+                return error(503, "Dispatch unconfirmed. Check the request ID on the dashboard host.")
+            return self.reply(status, "application/json", json.dumps(result, allow_nan=False).encode())
         if self.path == "/api/inventory":
             if self.server.snapshots.config is None:
                 return error(405, "The demo only changes browser data.")
@@ -291,7 +313,7 @@ class DashboardServer(ThreadingHTTPServer):
         super().server_close()
 
 
-def server(port, snapshots):
+def server(port, snapshots, *, allow_submit=False):
     if not 0 <= port <= 65535:
         raise ValueError("invalid dashboard port")
     address = str(ipaddress.IPv4Address(socket.INADDR_LOOPBACK))
@@ -302,12 +324,15 @@ def server(port, snapshots):
     http.origins = {host: "http://" + host for host in hosts}
     http.snapshots, http.operator = snapshots, None
     http.inventory_local = False
+    http.dispatch = dashboard_dispatch.Dispatch(snapshots) if allow_submit and snapshots.config is not None else None
     http.bridge = dashboard_terminal.Bridge(snapshots)
     return http
 
 
-def run(config, *, port, interval, wait, local=False, https_port=None):
-    with server(port, Snapshots(config, interval, wait)) as http:
+def run(config, *, port, interval, wait, local=False, https_port=None, allow_submit=False):
+    if allow_submit and (local or config is None):
+        raise ValueError("--allow-submit requires the private HTTPS dashboard without --local or --demo")
+    with server(port, Snapshots(config, interval, wait), allow_submit=allow_submit) as http:
         host, port = http.server_address
         mode = "demo" if config is None else "read-only"
         try:

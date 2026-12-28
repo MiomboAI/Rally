@@ -131,5 +131,5 @@ const resources = (() => {
     ]);
   }
 
-  return {members,history,readings,subscriptions};
+  return {members,history,readings,subscriptions,quota,size};
 })();
