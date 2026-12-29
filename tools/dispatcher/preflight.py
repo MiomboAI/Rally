@@ -7,6 +7,13 @@ SETTINGS = ("harness", "model", "effort", "provider", "fast", "persistent")
 RANK = ("ready", "provider", "capacity", "headroom", "queue_depth", "sessions", "load", "name")
 
 
+class NoPlacement(ValueError):
+    """Preserve safe, structured causes when a saved order needs another placement pass."""
+    def __init__(self, report):
+        super().__init__(report["error"])
+        self.reason_codes = sorted({code for row in report["workers"].values() for code in row["reason_codes"]})
+
+
 def _selection(eligible, target, pinned):
     """Explain the first difference from the next candidate in the actual ranking."""
     if target is None:
@@ -148,7 +155,7 @@ def assess(load, order, floor_mib=0):
 def placement(load, order, floor_mib=0):
     report = assess(load, order, floor_mib)
     if "error" in report:
-        raise ValueError(report["error"])
+        raise NoPlacement(report)
     result = dict(order, target=report["target"])
     if floor_mib:
         result["mib"] = report["workers"][report["target"]]["mib"]

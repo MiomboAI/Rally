@@ -198,8 +198,11 @@ def send(network, home, key, body):
                 try:
                     selected = placement(network.gather(hint), original, floor_mib)
                 except ValueError as exc:
-                    return dict(request=key, pending=True, blocker=str(exc),
-                                fallback="saved for placement retry, use receipt " + key)
+                    result = dict(request=key, pending=True, blocker=str(exc),
+                                  fallback="saved for placement retry, use receipt " + key)
+                    if isinstance(exc, preflight.NoPlacement):
+                        result["reason_codes"] = exc.reason_codes
+                    return result
             elif floor_mib:
                 # A pinned order only asks its destination for its implicit memory
                 # default. Capacity and registration checks stay with that worker.

@@ -1,7 +1,7 @@
 """Exercise the operator CLI with an isolated roster and scripted status replies."""
 import base64
 from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 import json
 import os
 from pathlib import Path
@@ -57,6 +57,22 @@ class OperatorCLI(unittest.TestCase):
             self.assertIn(text, stdout.getvalue())
         self.call.assert_not_called()
         self.send.assert_not_called()
+
+    def test_private_answer_stays_off_the_command_line(self):
+        args = ("answer", TASK, "--order", "b" * 32, "--generation", "1", "--target", "node-a",
+                "--question", "c" * 32, "--digest", "d" * 64, "--answer-stdin")
+        self.send.return_value = dict(answered="c" * 32)
+        text = "Use the compact view.\nKeep the café label."
+        with patch.object(sys, "stdin", TextIOWrapper(BytesIO(text.encode()))):
+            code, out, err = self.cli(*args)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("compact", out + err)
+        self.assertEqual(self.send.call_args.args[-1]["answer"], text)
+        self.assertNotIn("answer_stdin", self.send.call_args.args[-1])
+        for invalid in (b"", b"  ", b"\xff", b"x" * 2049):
+            with patch.object(sys, "stdin", TextIOWrapper(BytesIO(invalid))):
+                self.assertEqual(self.cli(*args)[0], 1)
+        self.send.assert_called_once()
 
     def test_wait_recovers_then_polls_only_the_worker_that_confirmed_the_task(self):
         self.roster("node-a", "node-b")

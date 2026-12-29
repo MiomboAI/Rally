@@ -81,6 +81,8 @@ def advance(fd, network, home, data):
                 plans.attach(fd, keys, step, fields, finished)
             result = workflow_step.advance(fd, network, home, data["context"], key, fields, live=live)
             return dict(result, kind=step["kind"])
+        except plans.InputTooLarge:
+            return dict(state="failed", reason_codes=["input_too_large"])
         except (AttributeError, *mesh.ERRORS):
             # Missing evidence is never permission to choose a fresh order.
             return dict(state="unconfirmed", reason_codes=["verification"])

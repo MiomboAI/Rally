@@ -13,7 +13,7 @@ from unittest.mock import patch
 from tests.conformance_fixture import deployment, write_meter
 from tools import fh_adapters
 from tools.dispatcher import currency, intake, mailbox, packets, permit, record, reports, routes, scope, worker
-from tools.dispatcher import orders
+from tools.dispatcher import change_set, coding, orders, worktree_git
 from tools.dispatcher.engine import Engine
 from tools.dispatcher.store import Store
 
@@ -128,6 +128,76 @@ class DirectOrders(unittest.TestCase):
             self.assertFalse(self.engine.cycle()["errors"])
             self.assertTrue(all(self.store.get(t)["state"] == "succeeded" for t in receipt["ids"]))
             self.assertEqual(len(commands), 6)
+
+    def test_coding_admission_through_recorder_and_live_capture(self):
+        repo = self.target / "projects/sample/repo"
+        repo.mkdir(parents=True)
+        self.enterContext(patch.object(Path, "home", return_value=self.target))
+        self.enterContext(patch.dict(os.environ, HOME=str(self.target)))
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+        git = ["git", "-c", "user.email=test@example.invalid", "-c", "user.name=Fixture"]
+        subprocess.run([*git, "commit", "--allow-empty", "-qm", "base"], cwd=repo, check=True)
+        base = subprocess.check_output([*git, "rev-parse", "HEAD"], cwd=repo).decode().strip()
+        self.order.update(kind="coding", scope="worktree", capture_changes=True, repo="repo",
+                          task="Add a small file.\nCommit it.", base_commit=base, agents=1)
+        task = self.submit()["id"]
+        queued, commands, status = {}, [], {}
+
+        def request(name, op, args, **kwargs):
+            if op == "probe":
+                return dict(self.samples[name])
+            self.assertEqual(name, "node-a")
+            if op == "verify-workspace":
+                self.assertEqual(args["base_commit"], base)
+                self.assertTrue(args["capture_changes"])
+                with patch("platform.node", return_value=name), patch.object(permit, "verify_modes"):
+                    return worker.execute(op, args)
+            if op == "prepare":
+                queued.update(args)
+                return dict(prepared=args["run"])
+            if op == "status":
+                return dict(status)
+            self.fail(op)
+
+        def forward(argv, **kwargs):
+            commands.append(shlex.split(argv[-1]))
+            record.guard(self.config, self.store, argv[1:], self.routes)
+
+        self.routes.request = request
+        self.enterContext(patch.object(routes, "invoke", side_effect=forward))
+        report = self.engine.cycle()
+        self.assertEqual(len(commands), 1, report)
+        run = queued["run"]
+        brief = base64.b64decode(commands[0][-1], validate=True).decode()
+        self.assertIn("rally wait-revision " + run, brief)
+        self.assertIn("question.json", brief)
+        job = self.store.get(task)["job"]
+        attempt = self.store.history(task)[-1]
+        work = Path(queued["workspace"])
+        private = worktree_git.PrivateGit(change_set.root(job, attempt), work)
+        env = dict(worktree_git.clean(os.environ), **private.environment())
+        (work / "result.txt").write_text("review me\n")
+        subprocess.run([*git, "add", "result.txt"], cwd=work, env=env, check=True)
+        subprocess.run([*git, "commit", "-qm", "private"], cwd=work, env=env, check=True)
+        head = subprocess.check_output([*git, "rev-parse", "HEAD"], cwd=work, env=env).decode().strip()
+        folder = change_set.exchange_path(job, attempt)
+        folder.mkdir()
+        (folder / "ready.json").write_text(json.dumps(dict(head=head, summary="Added result file")))
+        status.update(run=run, admitted=True, entered=True, exec_verified=True,
+                      verification=permit.verification(queued, commands[0]),
+                      saved=dict(id=run, model="sample", effort="ultra"),
+                      unit=scope.unit(run), cgroup="/" + scope.unit(run), limits=scope.limits(attempt["mib"]))
+        self.assertFalse(self.engine.cycle()["errors"])
+        body = dict(action="changes", task=task, generation=1)
+        result = coding.respond(self.store, "node-a", "node-b", "", body)
+        self.assertEqual(result["changes"]["head"], head)
+        self.assertIn("+review me", result["changes"]["diff"])
+        self.assertNotIn("review me", str(intake.view(self.store, task=task)))
+        status.update(ended=time.time(), code=0)
+        self.assertFalse(self.engine.cycle()["errors"])
+        self.assertEqual(self.store.get(task)["state"], "succeeded")
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(subprocess.check_output([*git, "rev-parse", "HEAD"], cwd=repo).decode().strip(), base)
 
     def test_unsupported_mode_parks_without_claim(self):
         self.order["agents"] = 1

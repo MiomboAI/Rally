@@ -15,6 +15,10 @@ SETTINGS = ("harness", "model", "effort", "fast")
 REQUIRED = {"version", "source", "project", "repo", "base_commit", "steps", *SETTINGS}
 
 
+class InputTooLarge(ValueError):
+    """The immutable prerequisites cannot fit in one private transfer."""
+
+
 def require(condition, message="invalid workflow plan"):
     if not condition:
         raise ValueError(message)
@@ -116,6 +120,7 @@ def frozen(fd, key):
 def attach(fd, keys, step, fields, finished):
     """Only verified diffs and reports travel to dependent tasks. No checkout or conversation history."""
     entries = {}
+    size = 0
     for name in step["after"]:
         before = finished[name]
         if before["kind"] == "coding":
@@ -133,7 +138,14 @@ def attach(fd, keys, step, fields, finished):
         else:
             blocks = {"review.md": before["review"]}
         for path, text in blocks.items():
-            entries[f"{name}/{path}"] = base64.b64encode(text.encode()).decode()
+            data = text.encode()
+            size += len(data)
+            if size > packets.LIMIT:
+                raise InputTooLarge("combined inputs exceed the private transfer limit")
+            entries[f"{name}/{path}"] = base64.b64encode(data).decode()
+    # The receiver reads the installed directory back in sorted path order.
+    # Hash and persist the exact same bytes regardless of dependency order.
+    entries = dict(sorted(entries.items()))
     encoded = json.dumps(entries, separators=(",", ":")).encode()
     packets.unpack(encoded)
     same(fd, keys[step["id"]] + ".bundle", entries, packets.WIRE_LIMIT)

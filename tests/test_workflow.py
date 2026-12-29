@@ -4,13 +4,15 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import time
 import unittest
 from unittest.mock import patch
 import uuid
 
 from tests import test_coding
-from tools.dispatcher import change_set, feedback, orders, packets, workflow, worktree_git, workspace
+from tools.dispatcher import change_set, feedback, orders, packets, peer, workflow, worktree_git, workspace
 
 
 class WorkflowTests(unittest.TestCase):
@@ -42,6 +44,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(self.attempt, self.store.get(task)["why"])
         self.job = job
         self.work = Path(job["targets"]["node-a"])
+        if job.get("input_digest"):
+            installed = peer.LocalRoutes.input(self.worker, job, self.attempt)
+            self.assertEqual(installed, dict(run=self.attempt["run"], digest=job["input_digest"]))
         if "worktree" not in job:
             workspace.provision(dict(order_id=task, repo="first", branch=job["branch"],
                                      workspace=str(self.work), mounts={}, base_commit=self.order["base_commit"]))
@@ -90,6 +95,20 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.dispatch()
 
+    def test_pending_orders_keep_the_cause_and_recover_on_the_same_key(self):
+        with patch.object(peer, "base_matches", return_value=False):
+            self.assertIn("project_base", self.dispatch("preview")["steps"][0]["reason_codes"])
+            row = self.dispatch("start")["steps"][0]
+            self.assertEqual(row["state"], "pending")
+            self.assertIn("project_base", row["reason_codes"])
+        with patch.object(peer, "checkout_problem", return_value="canonical clone missing for project"):
+            self.assertIn("project_missing", self.dispatch()["steps"][0]["reason_codes"])
+            self.assertFalse(self.store.rows("SELECT id FROM task"))
+        row = self.dispatch()["steps"][0]
+        self.assertEqual(row["state"], "queued")
+        self.assertEqual(self.dispatch()["steps"][0]["task"], row["task"])
+        self.assertEqual(len(self.store.rows("SELECT id FROM task")), 1)
+
     def test_concurrent_retry_and_question(self):
         with ThreadPoolExecutor(max_workers=2) as pool:
             a, b = list(pool.map(self.dispatch, ("start", "start")))
@@ -114,7 +133,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_parallel_then_review_verified_changes(self):
         self.plan["steps"].extend([dict(id="server", kind="coding", task="Update backend"),
-                                   dict(id="review", kind="review", task="Review both", after=["app", "server"])])
+                                   dict(id="review", kind="review", task="Review both", after=["server", "app"])])
         steps = self.dispatch("start")["steps"]
         self.assertEqual([x["state"] for x in steps], ["queued", "queued", "waiting"])
         self.assertNotEqual(steps[0]["task"], steps[1]["task"])
@@ -142,6 +161,18 @@ class WorkflowTests(unittest.TestCase):
         result = self.dispatch()
         self.assertEqual(result["steps"][2]["review"], review.decode())
         self.assertEqual(len(self.store.rows("SELECT id FROM task")), 3)
+
+    def test_oversized_inputs_stop_before_a_dependent_order(self):
+        self.plan["steps"].append(dict(id="integrate", kind="coding", task="Combine changes", after=["app"]))
+        self.launch(self.dispatch("start")["steps"][0])
+        self.commit()
+        self.freeze()
+        self.store.finish(self.attempt)
+        with patch.object(packets, "LIMIT", 32):
+            dependent = self.dispatch()["steps"][1]
+        self.assertEqual(dependent["state"], "failed")
+        self.assertEqual(dependent["reason_codes"], ["input_too_large"])
+        self.assertEqual(len(self.store.rows("SELECT id FROM task")), 1)
 
     def test_dirty_dependencies_block(self):
         self.plan["steps"].append(dict(id="review", kind="review", task="Inspect", after=["app"]))
@@ -196,8 +227,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(current["state"], "running", current)
         self.assertEqual(current["task"], first["task"])
         self.assertEqual(self.dispatch(flow=flow)["steps"][0], current)
-        with patch.dict(os.environ, self.private.environment()):
-            message = feedback.wait(self.attempt["run"], "initial", 15)
+        command = [sys.executable, "-I", "-B", str(Path(__file__).resolve().parents[1] / "tools/request.py"),
+                   "wait-revision", self.attempt["run"], "--timeout", "15"]
+        message = json.loads(subprocess.check_output(command, env=dict(os.environ, **self.private.environment()),
+                                                     cwd=self.work, timeout=20))
         self.assertEqual(message["feedback"], "Change text")
         self.assertEqual(message["revision"], flow)
         self.assertFalse(self.dispatch()["steps"][0]["can_continue"])

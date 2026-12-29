@@ -165,7 +165,10 @@ Omit --human for JSON output.""")
         command.add_argument("--generation", type=int, required=True, help="confirmed attempt number")
     answer.add_argument("--question", required=True, help="current question ID")
     answer.add_argument("--digest", required=True, help="current question digest")
-    answer.add_argument("--answer", required=True, help="reply as text, never interpreted as terminal input")
+    incoming = answer.add_mutually_exclusive_group(required=True)
+    incoming.add_argument("--answer-stdin", action="store_true",
+                          help="read up to 2048 UTF-8 bytes privately from standard input")
+    incoming.add_argument("--answer", help="plain text reply visible in command history and process arguments")
     retrieve.add_argument("--output", type=Path, metavar="NEW_FILE",
                           help="check the digest and write a new private file (default JSON with base64 content)")
     receipt = sub.add_parser("receipt", allow_abbrev=False, help="recover a local order or retry its pending delivery")
@@ -189,6 +192,14 @@ Omit --human for JSON output.""")
         parser.error("expected a task ID of 32 lowercase hex digits from submit, receipt or list")
     packet = args.pop("input", None)
     destination = args.pop("output", None)
+    if args.pop("answer_stdin", False):
+        try:
+            raw = sys.stdin.buffer.read(2049)
+            if not raw.strip() or len(raw) > 2048:
+                raise ValueError
+            args["answer"] = raw.decode("utf-8")
+        except (ValueError, OSError):
+            parser.error("expected a nonempty UTF-8 reply up to 2048 bytes")
     body = None if args["action"] == "receipt" else {k: v for k, v in args.items() if v is not None}
     if args["action"] in ("submit", "preflight"):
         project = project_here(Path.home())
