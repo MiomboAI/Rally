@@ -9,7 +9,7 @@ import os
 import stat
 import time
 
-from . import amend, cancel, mailbox, mesh, orders, packets, preflight, rebalance, receipt_history
+from . import amend, cancel, mailbox, mesh, orders, packets, preflight, queue_reasons, rebalance, receipt_history
 from .preflight import _budget, placement
 
 
@@ -100,7 +100,8 @@ def live(network, home, request):
             pass
         return dict(machines=reports, unavailable=missing)
     if action == "list":
-        tasks = [task for r in reports.values() for task in r.get("tasks", [])
+        # Workers may still be running a revision without reason codes.
+        tasks = [queue_reasons.progress(task) for r in reports.values() for task in r.get("tasks", [])
                  if all(task.get(k) == value for k, value in filters.items())]
         before = None
         more = {name: r["before"] for name, r in reports.items() if r.get("before")}
@@ -110,7 +111,9 @@ def live(network, home, request):
         return dict(tasks=sorted(tasks, key=lambda t: (t["created"], t["id"]), reverse=True),
                     unavailable=missing, before=before)
     for result in reports.values():
-        if action == "status" and "task" in result or action == "result" and "result" in result:
+        if action == "status" and "task" in result:
+            return dict(result, task=queue_reasons.progress(result["task"]))
+        if action == "result" and "result" in result:
             return result
     task = request["body"].get("task")
     if action == "status" and any(row.get("redirect") for row in reports.values()):

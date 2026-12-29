@@ -224,4 +224,12 @@ dd .text-btn{display:inline-flex;white-space:normal}
 @media(max-width:730px){.mobile-harness{display:inline}}
 .quick-attach{color:var(--accent);background:var(--tint);display:inline-grid;vertical-align:middle}
 .quick-attach:hover{color:white;background:#405add}
-@media(max-width:730px){.task-row td:last-child{padding-inline:4px 10px}}
+@media(max-width:730px){
+  .task-row td:last-child{padding-inline:4px 10px}
+  #open-terminal{height:46px}
+  #detail .icon-btn{height:44px;width:44px;flex:none}
+  #detail-content{padding:16px}
+  #detail .drawer-head{padding:10px 16px}
+  #detail .id-line{margin:6px 0 10px}
+  .search input{font-size:16px}
+}

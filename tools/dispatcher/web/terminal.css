@@ -46,10 +46,12 @@
   #terminal,#terminal.expanded{width:100%;height:var(--term-height,100dvh);top:var(--term-top,0px);bottom:auto;
     border:0;border-radius:0;padding-top:env(safe-area-inset-top)}
   #term-expand{display:none}
-  .term-head{padding:7px}
+  .term-head{padding:3px 7px}
+  .term-head .icon-btn{width:44px;height:44px}
   .term-stage{margin:6px 0 6px 8px}
   .term-status{padding:6px 10px max(6px,env(safe-area-inset-bottom));gap:8px;border:0;font-size:11px}
   .term-keys{display:flex}
+  .term-keys button{height:42px}
   #terminal:not([data-state=live]) .term-keys{visibility:hidden}
   .term-symbol{display:none}
   #term-label,#term-size{font-size:11px}

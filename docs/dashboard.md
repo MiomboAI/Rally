@@ -91,6 +91,29 @@ Try both in the demo. Live access requires a separate `inventory_hosts`
 entry on each worker. See [Fleet inventory](inventory.md) for read-only
 access, private catalogs and how to review a change before applying it.
 
+## Link to a task or inventory view
+
+Append one of these fragments to the root URL of your private HTTPS
+dashboard. Only use a dashboard you trust. Keep links with task IDs private.
+
+| Fragment | Destination |
+| --- | --- |
+| `#activity` | Active tasks with filters cleared |
+| `#terminal/TASK_ID` | The selected task and its terminal availability |
+| `#inventory/skills` | Skills across the fleet |
+| `#inventory/mcp` | MCP server registrations across the fleet |
+
+Replace `TASK_ID` with the full 32-character lowercase hexadecimal task ID.
+Rally checks the current worker and attempt. Confirm the project and
+worker, then choose **Open terminal** to attach. On a phone, tap the
+terminal to show the keyboard. Closing the terminal detaches the viewer
+and leaves the task running. Completed tasks show their details only.
+
+Opening a link never sends input, submits work or applies inventory
+changes. The same dashboard owner and worker permissions still apply.
+The fragment stays in the browser. A task lookup sends only the ID to
+the dashboard, which checks the workers.
+
 ## Follow activity
 
 - The active view shows workers as they respond. **Checking** means a

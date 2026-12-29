@@ -41,6 +41,13 @@ const stamp = t => t ? new Date(1000*t).toLocaleString() : "—";
 const harness = t => t.harness_label || t.harness;
 const workerOf = t => t.machine || t.target;
 function terminalNotice(t) {
+  // A prior observation may coexist with the successor during a handoff.
+  // Never pick a worker by row order when a task ID is ambiguous.
+  if (!$("error").hidden || !fleet.tasks.includes(t) || t.stale_at ||
+      fleet.machines[t.machine]?.stale_at || fleet.unavailable[t.machine]?.tasks) {
+    return "Wait for a current task and worker update before attaching.";
+  }
+  if (fleet.tasks.some(other=>other!==t && other.id===t.id)) return "Waiting for a single worker to confirm this task.";
   if (fleet.demo) return "";
   if (fleet.terminals==="no-owner") {
     return "This dashboard has no Tailscale user owner. Run Rally on an untagged device owned by your account and allow that host on the worker.";
@@ -52,8 +59,6 @@ function terminalNotice(t) {
   }
   const worker = fleet.machines[t.machine];
   if (worker?.unreachable) return "The worker is offline. Check its connection before attaching.";
-  if (!$("error").hidden || !fleet.tasks.includes(t) || t.stale_at || worker?.stale_at ||
-      fleet.unavailable[t.machine]?.tasks) return "Wait for a current task and worker update before attaching.";
   if (!worker || worker.state==="checking") return "Checking this worker’s terminal availability.";
   // Older Linux receivers predate the streaming capability flag.
   if (worker.terminal_stream===true ||
@@ -258,6 +263,11 @@ function issue(row) {
 }
 function taskDetails(t) {
   if (!t) return empty(selection?.note || "Looking up task…");
+  const verified = taskTerminal.available(t);
+  const unavailable = verified ? terminalNotice(t) : !selection?.linked ? "" :
+    t.finished || !isActive(t) ? "This task has ended. Its terminal is closed." :
+    "A terminal is available only while this task is running with verified execution.";
+  const canOpen = verified && !unavailable;
   const v = t.verification, settings = v?.settings;
   const rejected = Object.entries(t.rejected||{}).flatMap(([name,items])=>
     items.filter(item=>name!==workerOf(t) || item!==waitReason(t)).map(item=>[name,item]));
@@ -268,8 +278,9 @@ function taskDetails(t) {
   return `<div class="detail-title">${esc(t.project)} · ${esc(titleCase(t.kind))} ${observation(phase(t),t)}</div>
     ${staleNotice(t)}
     <div class="id-line mono">${esc(t.id)}<button class="icon-btn" data-copy="${esc(t.id)}" aria-label="Copy task ID">${icon("copy")}</button></div>
-    ${interactive(t) ? `<button class="control" id="open-terminal" aria-label="Open terminal">${icon("terminal")}Open ${esc(harness(t))} terminal</button>` : ""}
-    ${taskTerminal.available(t) && !interactive(t) ? `<p class="note">${esc(terminalNotice(t))}</p>` : ""}
+    ${canOpen && selection?.linked ? `<p class="note">You can send input to attempt ${esc(t.generation)} on <b>${esc(t.machine)}</b>. Closing the terminal leaves the task running.</p>` : ""}
+    ${canOpen ? `<button class="control" id="open-terminal" aria-label="Open terminal">${icon("terminal")}Open ${esc(harness(t))} terminal</button>` : ""}
+    ${unavailable ? `<p class="note">${esc(unavailable)}</p>` : ""}
     ${issue(t)}
     ${rejected.length ? section("Other placement blockers",rejected) : ""}
     ${section("Placement",[["State",t.state],["Worker",workerOf(t)],["Automatic placement",bool(t.automatic)],
@@ -313,10 +324,12 @@ function inspect(id) {
 }
 function details(kind,id) {
   if (selection?.kind!==kind || selection.id!==id) selection = {kind,id};
-  $("detail-title").textContent = kind==="task" ? "Task details" : "Machine details";
-  const row = tasks.find(t=>t.id===id) || selection.found;
+  $("detail-title").textContent = selection.linked ? "Task terminal" : kind==="task" ? "Task details" : "Machine details";
+  const row = selection.waiting ? null : tasks.find(t=>t.id===id) || selection.found;
   $("detail-content").innerHTML = kind==="task" ? taskDetails(row) : machineDetails(id,fleet.machines[id]);
-  if ($("open-terminal")) $("open-terminal").onclick = () => taskTerminal.open(row, fleet.demo);
+  if ($("open-terminal")) $("open-terminal").onclick = () => {
+    if (interactive(row)) taskTerminal.open(row, fleet.demo);
+  };
   if (!$("detail").open) $("detail").showModal();
   if (kind==="task" && !row && !selection.note) lookup(selection);
 }
@@ -391,11 +404,11 @@ function render() {
   $("panels").className = view==="overview"?"":"single";
   $("panels").innerHTML = view==="overview" ? capacityPanel(workers)+workflows(active,true) :
     view==="machines" ? resources.members(all) : view==="workflows" ? workflows(active,false) : "";
-  $("activity").hidden = view==="machines";
+  $("task-panel").hidden = view==="machines";
   $("activity-title").textContent = view==="tasks" ? "Fleet tasks" : "Task activity";
   $("search").value = search;
   document.querySelectorAll("[data-history]").forEach(b=>b.setAttribute("aria-pressed",String(historyMode===(b.dataset.history==="all"))));
-  if (!$("activity").hidden) {options(); table();}
+  if (!$("task-panel").hidden) {options(); table();}
   if ($("detail").open && selection) details(selection.kind,selection.id);
 }
 
@@ -406,17 +419,34 @@ function filtersVisible(visible) {
 function navigate(label, initial={}) {
   if ($("terminal").open) $("terminal").close();
   if ($("detail").open) $("detail").close();
+  selection = null;
   const leavingInventory = inventory.active();
-  view = Object.hasOwn(labels,label)?label:"overview";
-  inventory.visit(view);
-  if (location.hash!=="#"+view) history.pushState(null,"","#"+view);
+  // Fragments select views only. Never accept a host, generation, command
+  // or inventory operation from a link. A terminal still needs a user click.
+  const task = /^terminal\/([a-f0-9]{32})$/.exec(label)?.[1];
+  const tab = label==="inventory/skills" ? "skill" : label==="inventory/mcp" ? "mcp" : null;
+  const active = label==="activity" || !!task;
+  view = tab ? "inventory" : active ? "tasks" : Object.hasOwn(labels,label)?label:"overview";
+  if (active) historyMode = false;
+  inventory.visit(view,tab);
+  const hash = "#"+(tab || active ? label : view);
+  if (location.hash!==hash) {
+    if (label!==view) history.replaceState(null,"",hash);
+    else history.pushState(null,"",hash);
+  }
   filters = initial;
   search = "";
   page = 0;
-  filtersVisible(Object.keys(initial).length>0 || view==="tasks");
+  filtersVisible(Object.keys(initial).length>0 || (view==="tasks" && !active));
   render();
+  if (task) {
+    // Do not offer a terminal from the last snapshot left behind by a
+    // paused dashboard, a background tab or a visit to inventory.
+    selection = {kind:"task",id:task,linked:true,waiting:true,note:"Checking the current task…"};
+    details("task",task);
+  }
   if (inventory.active()) clearTimeout(timer);
-  else if (leavingInventory && (!paused || !fleet)) refresh();
+  else if (active || (leavingInventory && (!paused || !fleet))) refresh();
   window.scrollTo(0,0);
 }
 
@@ -470,7 +500,10 @@ async function refresh(collect=false) {
   try {
     const next = await readView("/api/active",collect ? {"X-Rally-Collect":"1"} : {});
     taskDispatch.access(next.dispatch==="1" && !next.demo);
-    if ($("error").hidden && fleet?.at===next.at && fleet.terminals===next.terminals &&
+    if (selection?.waiting) {
+      selection.waiting = false;
+      selection.note = "";
+    } else if ($("error").hidden && fleet?.at===next.at && fleet.terminals===next.terminals &&
         fleet.dispatch===next.dispatch && fleet.demo===next.demo) return;
     fleet = next;
     $("error").hidden = true;
@@ -491,6 +524,10 @@ async function refresh(collect=false) {
     $("mode").textContent = "Refresh failed";
     if (!fleet) $("updated").textContent = "No data received";
     $("error").hidden = false;
+    if (selection?.waiting) {
+      selection.note = "Could not check this task. Close the details and refresh to retry.";
+      details("task",selection.id);
+    }
     if (fleet) render();
     $("error").textContent = "Could not refresh the fleet. "+(fleet?"Showing the last successful snapshot. ":"")+"Check the local dashboard service and retry.";
   } finally {
@@ -523,7 +560,12 @@ $("filters").onclick = () => filtersVisible($("options").hidden);
 $("search").oninput = e => {search=e.target.value;page=0;table();};
 for (const id of controls) $(id).onchange = () => {filters[id]=$(id).value;page=0;options();table();};
 $("close").onclick = () => $("detail").close();
-$("detail").onclose = () => {selection=null;};
+$("detail").onclose = () => {
+  // A second fragment can open another detail before this event arrives.
+  if ($("detail").open) return;
+  if (selection?.linked && location.hash==="#terminal/"+selection.id) history.replaceState(null,"","#activity");
+  selection = null;
+};
 $("detail").onclick = e => {if (e.target===$("detail") && e.clientX<$("detail").getBoundingClientRect().left) $("detail").close();};
 $("pause").onclick = () => {
   paused = !paused;
