@@ -43,6 +43,9 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(evidence["handoff"]["sends"], 1)
         self.assertEqual(evidence["restart"]["launches"], 1)
         self.assertTrue(evidence["registrations"]["conflict_preserved"])
+        self.assertEqual(evidence["private_plan"]["orders"], 2)
+        self.assertTrue(evidence["private_plan"]["incomplete_review_blocked"])
+        self.assertTrue(evidence["quota_windows"]["expired_hidden"])
         rollback = evidence["rollback"]
         self.assertEqual(rollback["starts"], 2)
         self.assertTrue(rollback["pending_at_pause"])

@@ -133,6 +133,12 @@ no provider reservation. The worker rechecks the
 authorized additions and creates only missing symlinks to existing
 sources. A separate read verifies the result. An interrupted response
 leaves the repair open until fresh discovery can reconcile it.
+If verification returns without confirming the change, Rally waits
+60 seconds before retrying the same additions. Discovery continues
+each cycle. A changed declaration or different set of missing links
+can proceed immediately. The private repair report includes `retry_at`
+while waiting. Run `rally doctor --live` to distinguish optional drift
+from a required registration that blocks new work.
 
 The automatic action for MCP is limited to an absent registry file.
 Conflicting targets, unknown sources, unexpected registrations and

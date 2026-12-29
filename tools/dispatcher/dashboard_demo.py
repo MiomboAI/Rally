@@ -30,7 +30,7 @@ def sample(history):
         state = "full" if occupied == slots else "busy" if occupied else "idle"
         provider = dict(harness="codex", model="gpt-6.3", free=slots-occupied if remaining else 0,
                         reserved=occupied, quota_pct=remaining, quota_at=now-28, quota_until=now+62,
-                        quota_resets_at=now+5400)
+                        quota_resets_at=now+5400, weekly_pct=max(remaining, 70), weekly_resets_at=now+302400)
         if name == "desktop-1":
             provider.update(worker_share=slots, provider_slots=16)
         else:

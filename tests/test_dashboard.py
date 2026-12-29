@@ -84,6 +84,7 @@ class DashboardHTTP(unittest.TestCase):
         self.assertTrue(any("provider_slots" in p for p in pools))
         self.assertTrue(any("local_limit" in p and "provider_slots" not in p for p in pools))
         self.assertTrue(any(p["quota_pct"] == 0 and p["blocker"] for p in pools))
+        self.assertTrue(any(p["quota_pct"] == 0 and p["weekly_pct"] > 0 for p in pools))
         self.assertTrue(any(p.get("registration_warning") and not p.get("blocker") for p in pools))
         for worker in workers:
             recent = worker["resource_history"]
@@ -237,18 +238,28 @@ class PeerSnapshot(unittest.TestCase):
 
 
 class CapacityHistory(unittest.TestCase):
+    def test_weekly_quota_needs_a_consistent_dated_reading(self):
+        measured = dict(quota_at=100, quota_pct=25, quota_until=125, quota_resets_at=160,
+                        weekly_pct=55, weekly_resets_at=210)
+        self.assertEqual(dashboard_resources.quota(measured), measured)
+        for changes in (dict(quota_at=None), dict(quota_pct=None), dict(weekly_pct=5),
+                        dict(weekly_resets_at=121), dict(quota_resets_at=120), dict(quota_until=90)):
+            result = dashboard_resources.quota(measured | changes)
+            self.assertFalse({"weekly_pct", "weekly_resets_at"} & result.keys())
+
     def test_numeric_fields_only_and_no_incoming_history_or_accounts(self):
         row = dashboard.public_machine(dict(cpu_pct=54.2, total_mib=400, swap_total_mib=0,
             swap_used_mib=-5, cpu_pressure_pct=101, io_pressure_pct=False, memory_pressure_pct=float("nan"),
             resource_history=[{"at": 6, "private": "hidden"}], pools=[dict(harness="sample",
                 registration_warning="Optional drift", quota_pct=0, quota_at=5, quota_until=7,
-                quota_resets_at=99, account="sample-hidden", windows=[{"id": "hidden"}]),
+                quota_resets_at=99, weekly_pct=52, weekly_resets_at=150, account="sample-hidden", windows=[{"id": "hidden"}]),
                 dict(quota_pct="hidden", quota_at={}, quota_until=True, quota_resets_at=float("inf"),
-                     registration_warning=["hidden"])]))
+                     weekly_pct=101, weekly_resets_at="hidden", registration_warning=["hidden"])]))
         self.assertEqual({k: row[k] for k in dashboard_resources.METRICS if k in row},
                          dict(cpu_pct=54.2, total_mib=400, swap_total_mib=0))
         self.assertEqual(row["pools"], [dict(harness="sample", registration_warning="Optional drift",
-                                            quota_pct=0, quota_at=5, quota_until=7, quota_resets_at=99), {}])
+                                            quota_pct=0, quota_at=5, quota_until=7, quota_resets_at=99,
+                                            weekly_pct=52, weekly_resets_at=150), {}])
         self.assertNotIn("resource_history", row)
         self.assertNotIn("hidden", json.dumps(row, allow_nan=False))
         task = dashboard.public_task(dict(automatic=True, revisions=2, moved_from="node-a", corrections=["hidden"]))

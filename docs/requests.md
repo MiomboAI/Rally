@@ -92,6 +92,7 @@ Use the codes for display logic. Older clients can still use `reasons`.
 | `provider_limit` | Check provider capacity. The worker can have free local slots. |
 | `memory_limit` | The request exceeds the configured memory ceiling. Check the budget or select a compatible worker. |
 | `project_missing`, `project_ambiguous`, `project_unavailable` | Check the project, repository and branch on that worker. |
+| `project_base` | The worker checkout has a different commit. Restore the approved base on an eligible worker. |
 | `unsupported`, `capability`, `model`, `settings` | Check worker policy, available tools, the exact model and ordered modes. |
 | `provider_unavailable`, `provider_unknown` | Check provider access and the freshness of its observations. |
 | `offline`, `probe`, `unknown` | Recheck reachability and worker measurements before relying on the result. |

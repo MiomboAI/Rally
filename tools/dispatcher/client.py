@@ -137,6 +137,9 @@ def send(network, home, key, body):
         return preflight.inspect(network, home, key, orders.body(body))
     if body is not None and body["action"] == "amend":
         return amend.send(network, key, project, body)
+    if body is not None and body["action"] in ("changes", "answer"):
+        from . import coding
+        return coding.send(network, home, key, body)
     if body is not None and body["action"] == "cancel":
         if set(body) != {"action", "task"}:
             raise ValueError("specify one task or request ID")
@@ -195,8 +198,11 @@ def send(network, home, key, body):
                 try:
                     selected = placement(network.gather(hint), original, floor_mib)
                 except ValueError as exc:
-                    return dict(request=key, pending=True, blocker=str(exc),
-                                fallback="saved for placement retry, use receipt " + key)
+                    result = dict(request=key, pending=True, blocker=str(exc),
+                                  fallback="saved for placement retry, use receipt " + key)
+                    if isinstance(exc, preflight.NoPlacement):
+                        result["reason_codes"] = exc.reason_codes
+                    return result
             elif floor_mib:
                 # A pinned order only asks its destination for its implicit memory
                 # default. Capacity and registration checks stay with that worker.

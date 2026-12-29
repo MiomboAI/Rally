@@ -97,6 +97,14 @@ class PoolTests(unittest.TestCase):
             self.read(status="unknown")
         self.assertNotIsInstance(caught.exception, meter.PoolUnavailable)
 
+    def test_unverified_exhaustion_blocks_without_publishing_an_allowance(self):
+        row = dict(self.pool, windows=[dict(self.window, window_minutes=10080)], status="exhausted")
+        for change in (dict(auth_verified=False), dict(model_verified=False)):
+            self.path.write_text(json.dumps(dict(observed_at=100, pools={"pool-a": row | change})))
+            with self.assertRaisesRegex(meter.PoolUnavailable, "exhausted") as caught:
+                meter.read(self.path, "pool-a", 10, now=105, include_quota=True)
+            self.assertEqual(caught.exception.quota, {})
+
     def test_all_windows_required(self):
         for change in (dict(pct_remaining=True), dict(pct_remaining=101),
                        dict(status="unknown"), dict(resets_at=105), dict(pct_remaining=float("inf"))):

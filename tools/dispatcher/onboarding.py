@@ -96,12 +96,14 @@ def publish(path, config, *, dry_run):
 
 
 def initialize(config_path, *, peer, worker, dry_run=False, harness=None, pool=None,
-               meter=None, slots=None, max_mib=None, dedicated=False, active_login=False):
+               meter=None, slots=None, max_mib=None, dedicated=False, active_login=False, recover_login=False):
     path = config_path.absolute()
     if os.path.lexists(path):
         raise ValueError(f"Roster already exists at {path}. Use rally doctor to check it or --config for a new path.")
     if not worker:
         raise ValueError("Name the devices to enroll. See rally init --help.")
+    if recover_login and not active_login:
+        raise ValueError("Use --recover-login only with --active-login.")
     try:
         state = mesh.tailscale("status", "--json")
     except FileNotFoundError:
@@ -122,6 +124,8 @@ def initialize(config_path, *, peer, worker, dry_run=False, harness=None, pool=N
                 raise ValueError(f"Collector path already exists at {meter}. Choose a new roster path.")
             if active_login:
                 config.update(login_pool=pool, login_cache=str(meter))
+                if recover_login:
+                    config["recover_login"] = True
             else:
                 config["dedicated_pool"] = pool
         config.update(linux_worker(harness, pool, meter, slots, max_mib))
@@ -134,4 +138,4 @@ def initialize(config_path, *, peer, worker, dry_run=False, harness=None, pool=N
     return dict(ok=True, dry_run=dry_run, config=str(path), local=local, workers=sorted(worker),
                 initiators=sorted(peer), role="worker" if local in worker else "initiator-only",
                 next="Repeat without --dry-run to create the roster." if dry_run else
-                     "rally collect --watch" if dedicated or active_login else "rally doctor")
+                     "rally collect" if recover_login else "rally collect --watch" if dedicated or active_login else "rally doctor")

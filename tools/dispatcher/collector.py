@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import selectors
+import stat
 import subprocess
 import time
 import uuid
@@ -24,6 +25,10 @@ def location(path, *, active=False):
 
 class ObservationError(ValueError):
     """Only fixed diagnostic text may leave the local collection process."""
+
+
+class LoginChanged(ObservationError):
+    """Discard all readings when the account changes between requests."""
 
 
 class Reader:
@@ -107,13 +112,22 @@ def observe(reader):
         if not number(used) or used > 100 or not number(reset) or reset <= time.time():
             raise ObservationError("Invalid or expired Codex quota window.")
         exhausted |= used == 100
-        windows.append(dict(status="ok" if used < 100 else "exhausted", pct_remaining=100 - used, resets_at=reset))
+        window = dict(status="ok" if used < 100 else "exhausted", pct_remaining=100 - used, resets_at=reset)
+        duration = reading.get("windowDurationMins")
+        if type(duration) is int and duration > 0:
+            window["window_minutes"] = duration
+        windows.append(window)
     if not windows:
         if exhausted:
             raise ObservationError("Codex quota exhausted. No window reported.")
         raise ObservationError("Codex did not return quota windows.")
+    model = selected_model(reader)
+    # Never combine one account's limits with another account's model list.
+    # Both replies stay in this process and are discarded with the observation.
+    if account != reader.call("account/read", refreshToken=False)["account"]:
+        raise LoginChanged("Codex login changed during collection. Check the next reading.")
     return dict(harness=HARNESS, auth_verified=True, auth_state="signed_in",
-                model=selected_model(reader), model_verified=True,
+                model=model, model_verified=True,
                 status="exhausted" if exhausted else "ok", windows=windows)
 
 
@@ -156,9 +170,12 @@ def collect(fd, path, pool_id, *, local_slots=None):
             reason = "Codex signed out."
         elif row["status"] == "exhausted":
             reason = "Codex quota exhausted."
-    except (ValueError, OSError, KeyError, AttributeError, TypeError, OverflowError, subprocess.SubprocessError) as exc:
+    except (ValueError, OSError, KeyError, AttributeError, TypeError, OverflowError,
+            RecursionError, subprocess.SubprocessError) as exc:
         # Invalidate a prior positive observation immediately. Never log raw replies or account data.
         row = dict(harness=HARNESS, auth_verified=False, model_verified=False, status="unavailable", windows=[])
+        if isinstance(exc, LoginChanged):
+            row["issue"] = "login_changed"
         reason = str(exc) if isinstance(exc, ObservationError) else "Cannot confirm Codex observations. Check CLI and login."
     source = LOGIN_SOURCE if local_slots is not None else SOURCE
     publish(fd, path.name, pool_id, dict(source=source, observed_at=started, pools={pool_id: row}))
@@ -168,9 +185,62 @@ def collect(fd, path, pool_id, *, local_slots=None):
                 provider_slots=None)
 
 
-def run(config, config_path, *, watch):
+def _refresh_due(fd, config, config_path, path, now):
+    """Check the owner's opt-in and evidence under the same lock as collect --watch."""
+    roster_fd = os.open(config_path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    with os.fdopen(roster_fd, "rb") as roster:
+        info = os.fstat(roster_fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_size > 1024 * 1024):
+            return False
+        current = json.loads(roster.read(1024 * 1024 + 1))
+    if (current.get("recover_login") is not True or current.get("login_cache") != str(path)
+            or current.get("login_pool") != config["login_pool"]
+            or current.get("members") != config.get("members")
+            or current.get("workers") != config.get("workers")
+            or current["node"]["ttl"] != config["node"]["ttl"]
+            or current.get("provider_ttl", 90) != config.get("provider_ttl", 90)
+            or meter.login_slots(current) != meter.login_slots(config)):
+        return False
+    lifetimes = (config["node"]["ttl"], config.get("provider_ttl", 90))
+    if not all(number(v) and v > 0 for v in lifetimes):
+        return False
+    try:
+        previous = mailbox.read(fd, path.name, mailbox.MAX_REQUEST)
+    except FileNotFoundError:
+        return True
+    if previous.get("source") != LOGIN_SOURCE or set(previous.get("pools", {})) != {config["login_pool"]}:
+        return False
+    row = previous["pools"][config["login_pool"]]
+    if row.get("harness") != HARNESS:
+        return False
+    at = previous.get("observed_at")
+    if not number(at) or at > now or now - at >= min(30, min(lifetimes) / 2):
+        return True
+    # A reset invalidates even recently observed capacity. Never infer a refill.
+    return any(number(w.get("resets_at")) and w["resets_at"] <= now for w in row.get("windows", []))
+
+
+def recover(config, config_path):
+    """Receiver-side fallback. Never hold up the work loop or compete with a watcher."""
+    if (config_path is None or config.get("recover_login") is not True
+            or not config.get("login_pool") or platform.system() != "Linux"):
+        return
+    while True:
+        try:
+            run(config, config_path, watch=False, recovery=True)
+        except (OSError, ValueError, KeyError, AttributeError, TypeError, OverflowError, RuntimeError):
+            # A running watcher owns the lock. A foreign file, malformed
+            # roster or invalid permissions must also prevent collection.
+            pass
+        time.sleep(5)
+
+
+def run(config, config_path, *, watch, recovery=False):
     pool_id = config.get("dedicated_pool")
     active = bool(config.get("login_pool"))
+    if recovery and (not active or watch or config.get("recover_login") is not True):
+        raise ValueError("Receiver recovery requires an active-login worker with recover_login enabled.")
     path = location(config_path, active=active)
     node = config.get("node", {})
     local_slots = None
@@ -194,6 +264,10 @@ def run(config, config_path, *, watch):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError("Another collector is using this directory.") from None
+        if recovery:
+            if not _refresh_due(fd, config, config_path, path, time.time()):
+                return 0
+            return int(not collect(fd, path, pool_id, local_slots=local_slots)["ok"])
         while True:
             result = collect(fd, path, pool_id, local_slots=local_slots)
             print(json.dumps(result), flush=True)

@@ -1,4 +1,5 @@
 """Optional worker readings, redaction and admission on synthetic machines."""
+from contextlib import redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from tests.conformance_fixture import deployment
-from tools.dispatcher import meter, peer, placement, preflight, resources
+from tools.dispatcher import cli_views, collector, meter, peer, placement, preflight, resources
 from tools.dispatcher.collector import HARNESS, LOGIN_SOURCE
 from tools.dispatcher.store import Store
 
@@ -46,10 +47,32 @@ class ResourceReadings(unittest.TestCase):
         self.assertEqual(resources.public_sample(sample), dict(cpu_pct=100, total_mib=1024))
         fields = dict(quota_at=100, quota_until=110, quota_resets_at=150, quota_pct=43)
         self.assertEqual(resources.public_quota(dict(fields, owner="private"), now=105), fields)
+        measured = dict(fields, weekly_pct=71, weekly_resets_at=210)
+        self.assertEqual(resources.public_quota(measured, now=105), measured)
+        for change in (dict(weekly_pct=12), dict(weekly_pct=True), dict(weekly_pct=101),
+                       dict(weekly_resets_at=105), dict(weekly_resets_at=None)):
+            self.assertEqual(resources.public_quota(measured | change, now=105), fields)
         for change in (dict(quota_until=105), dict(quota_pct=True), dict(quota_at=106), dict(quota_pct=101),
                        dict(quota_resets_at=104)):
             with self.subTest(change=change):
-                self.assertNotIn("quota_pct", resources.public_quota(fields | change, now=105))
+                result = resources.public_quota(measured | change, now=105)
+                self.assertFalse({"quota_pct", "weekly_pct", "weekly_resets_at"} & result.keys())
+
+    def test_load_separates_weekly_from_limiting_quota_and_drops_stale_values(self):
+        pool = dict(quota_at=100, quota_until=115, quota_pct=0, quota_resets_at=150,
+                    weekly_pct=72, weekly_resets_at=3600, harness="sample", account="private")
+        row = dict(state="idle", occupied=0, slots=1, pools=[pool])
+
+        def render(now=110, **changes):
+            with patch.object(resources.time, "time", return_value=now):
+                return cli_views.render("load", {"machines": {"node-a": row | changes}})
+
+        result = render()
+        self.assertNotIn("private", result)
+        for token in ("LOWEST LEFT", "WEEKLY LEFT", "0%", "72%", "01:00"):
+            self.assertIn(token, result)
+        for text in (render(115), render(stale_at=100), render(unreachable=True), render(state="unknown")):
+            self.assertNotIn("%", text)
 
     def test_preferences_use_host_and_order_size_and_only_live_unblocked_quota(self):
         row = dict(cpu_pct=50, occupied=1, slots=2, load=2, max_load=4, spare_mib=4096)
@@ -104,12 +127,60 @@ class ResourcePlacement(unittest.TestCase):
         with patch.dict(rows["node-b"], spare_mib=100):
             self.assertEqual(preflight.assess(rows, self.job)["target"], "node-a")
 
+    def test_refresh_preserves_the_running_attempt_and_queued_order_through_a_login_change(self):
+        self.node.pop("pool")
+        self.node["pools"] = {HARNESS: "pool-a"}
+        roster = self.root / "worker.json"
+        path = collector.location(roster, active=True)
+        config = dict(self.config, node=self.node, login_pool="pool-a", login_cache=str(path),
+                      pool_cache=str(path), recover_login=True)
+        roster.write_text(json.dumps(config))
+        roster.chmod(0o600)
+        store = Store(self.root / "store")
+        self.addCleanup(store.db.close)
+        self.enterContext(patch.object(peer.platform, "node", return_value="node-a"))
+        self.enterContext(patch.object(peer.platform, "system", return_value="Linux"))
+        self.enterContext(patch.object(peer.LocalRoutes, "recorded", return_value=True))
+        routes = peer.LocalRoutes(config, self.root, "node-a")
+        self.enterContext(patch.object(routes, "request", side_effect=lambda *a, **kw: dict(self.probe)))
+        verified = dict(status="ok", harness=HARNESS, model="sample", auth_verified=True, auth_state="signed_in",
+                        model_verified=True, windows=[dict(status="ok", pct_remaining=60, resets_at=time.time()+300)])
+
+        def refresh(row):
+            if path.exists():
+                previous = json.loads(path.read_text())
+                path.write_text(json.dumps(dict(previous, observed_at=time.time()-120)) + "\n")
+            with patch.object(collector, "probe", return_value=row):
+                collector.run(config, roster, watch=False, recovery=True)
+            return {"node-a": routes.sample("node-a")}
+
+        first = store.submit(dict(self.job, targets={"node-a": "fixture-a"}))
+        second = store.submit(dict(self.job, targets={"node-a": "fixture-b"}))
+        running = store.reserve(first, routes.nodes, refresh(verified))
+        with patch.object(collector, "probe", side_effect=collector.LoginChanged("changed")), redirect_stdout(StringIO()):
+            self.assertEqual(collector.run(config, roster, watch=False), 1)
+        changed = {"node-a": routes.sample("node-a")}
+        report = peer.snapshot(store, "node-a", dict(samples=changed), self.node)
+        self.assertIn("login changed", report["provider_blockers"][HARNESS])
+        self.assertFalse(report["pools"])
+        self.assertIsNone(store.reserve(second, routes.nodes, changed))
+        unavailable = refresh(dict(verified, status="exhausted"))
+        self.assertIsNone(store.reserve(second, routes.nodes, unavailable))
+        self.assertEqual([a["run"] for a in store.active()], [running["run"]])
+        self.assertEqual(store.get(second)["state"], "queued")
+        recovered = refresh(verified)
+        self.assertEqual(store.reserve(second, routes.nodes, recovered)["task"], second)
+        self.assertIsNone(store.reserve(second, routes.nodes, recovered))
+        self.assertEqual(len(store.active()), 2)
+        self.assertEqual(len(store.history(first)), 1)
+
     def test_shared_login_uses_host_slots_and_fresh_tightest_quota(self):
         path = self.root / "worker.json.login"
         self.node.pop("pool")
         self.node.update(pools={HARNESS: "pool-a"})
         now = time.time()
         windows = [dict(status="ok", pct_remaining=pct, resets_at=now+offset) for pct, offset in [(80, 45), (30, 120)]]
+        windows[0].update(window_minutes=10080)
         row = dict(status="ok", harness=HARNESS, model="sample", auth_verified=True, auth_state="signed_in",
                    model_verified=True, windows=windows, account_id="private")
         data = dict(source=LOGIN_SOURCE, observed_at=now, pools={"pool-a": row})
@@ -143,6 +214,7 @@ class ResourcePlacement(unittest.TestCase):
         self.assertEqual(published["cpu_pct"], 65)
         pool, = published["pools"]
         self.assertEqual(pool["quota_pct"], 30)
+        self.assertEqual((pool["weekly_pct"], pool["weekly_resets_at"]), (80, now + 45))
         self.assertEqual((pool["quota_resets_at"], pool["quota_until"]), (now + 120, now + 45))
         self.assertEqual((pool["free"], pool["local_limit"], pool["provider_slots"]), (2, 2, None))
         with patch.dict(samples["node-a"], sessions=["external"]):
@@ -156,10 +228,12 @@ class ResourcePlacement(unittest.TestCase):
             self.assertEqual(expired["free"], 0)
             self.assertIn("expired", expired["blocker"])
             self.assertNotIn("quota_pct", expired)
+            self.assertNotIn("weekly_pct", expired)
         with patch.dict(samples["node-a"]["pools"]["pool-a"], at=now - 120):
             stale = snapshot()["pools"][0]
             self.assertIn("stale", stale["blocker"])
             self.assertNotIn("quota_pct", stale)
+            self.assertNotIn("weekly_pct", stale)
         for i in range(3):
             task = store.submit(dict(self.job, targets={"node-a": "fixture-" + str(i)}))
             self.assertEqual(store.reserve(task, routes.nodes, samples) is not None, i < 2)

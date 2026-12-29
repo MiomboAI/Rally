@@ -26,6 +26,8 @@ scenarios running so one defect cannot hide the remaining checks.
 | Registrations | Repair of missing links on two harnesses and preservation of conflicting content |
 | Restart | Crash of the disposable dispatcher child and recovery without repeating its interrupted send |
 | Rollback | Compatible read of a paused database, then reconciliation of the pending attempt after restart |
+| Private plan | Two separate coding orders, replay with the original keys and a dependent review blocked after cancellation |
+| Quota windows | Separate weekly and limiting percentages, expired observations hidden and ambiguous weeks omitted |
 
 ## What the rollback exercise verifies
 

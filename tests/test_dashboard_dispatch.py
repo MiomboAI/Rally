@@ -171,6 +171,18 @@ class DashboardOrders(unittest.TestCase):
         self.assertEqual(len(reasons), 4)
         self.assertNotIn("private", str(reasons))
 
+    def test_recovery_messages_are_local_and_do_not_repeat_worker_paths(self):
+        row = {"ready": False, "reasons": [
+            f"{self.harness} active login changed during collection",
+            "canonical clone missing for project",
+            f"{self.harness} registration conflict needs local review /private/item",
+        ]}
+        reasons = dashboard_dispatch._worker(row, False)["reasons"]
+        self.assertIn("Login changed", reasons[0])
+        self.assertIn("Checkout missing", reasons[1])
+        self.assertIn("registration", reasons[2])
+        self.assertNotIn("private", str(reasons))
+
     def test_invalid_and_expired_confirmations_do_not_create_orders(self):
         for bad in (None, {}, [], dict(project="sample", agents=3), dict(project="sample", task="brief"),
                     dict(self.options, repo="../bad"), dict(self.options, scope="other"),

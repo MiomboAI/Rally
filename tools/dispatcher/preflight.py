@@ -7,6 +7,13 @@ SETTINGS = ("harness", "model", "effort", "provider", "fast", "persistent")
 RANK = ("ready", "provider", "capacity", "headroom", "queue_depth", "sessions", "load", "name")
 
 
+class NoPlacement(ValueError):
+    """Preserve safe, structured causes when a saved order needs another placement pass."""
+    def __init__(self, report):
+        super().__init__(report["error"])
+        self.reason_codes = sorted({code for row in report["workers"].values() for code in row["reason_codes"]})
+
+
 def _selection(eligible, target, pinned):
     """Explain the first difference from the next candidate in the actual ranking."""
     if target is None:
@@ -33,7 +40,7 @@ def resolve(config, settings, now):
 
 
 def hint(key, project, order):
-    fields = ("project", "repo", "kind", "requires", "heavy", "mib")
+    fields = ("project", "repo", "kind", "requires", "heavy", "mib", "capture_changes", "base_commit")
     query = {k: order[k] for k in fields if k in order}
     if order.get("worktree"):
         query.update(worktree=order["worktree"], branch=order["branch"])
@@ -87,6 +94,9 @@ def assess(load, order, floor_mib=0):
             continue
         matching = [p for n, p in choices if n == name and (p["harness"], p["model"]) == (harness, model)]
         reasons, waits = [], []
+        if (order.get("capture_changes") or order.get("base_commit")) and (
+                row.get("coding_version") != 1 or row.get("os") != "Linux"):
+            reasons.append("work kind unavailable: private change capture")
         if not row.get("project_available", True):
             reasons.append(row.get("project_blocker") or "project checkout unavailable")
         if row.get("os") == "Darwin" and (order.get("input_digest") or order.get("resume_id")
@@ -145,7 +155,7 @@ def assess(load, order, floor_mib=0):
 def placement(load, order, floor_mib=0):
     report = assess(load, order, floor_mib)
     if "error" in report:
-        raise ValueError(report["error"])
+        raise NoPlacement(report)
     result = dict(order, target=report["target"])
     if floor_mib:
         result["mib"] = report["workers"][report["target"]]["mib"]

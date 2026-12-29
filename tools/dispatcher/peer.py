@@ -17,7 +17,7 @@ from .engine import Engine
 from .routes import Routes
 from .placement import check_capabilities, load_blocker, occupied_sessions, pending_mib, pool_blocker, rank, session_limit
 from .layout import Layout, project_mounts
-from .workspace import check_correction, repository
+from .workspace import base_matches, check_correction, repository
 from .store import Store
 
 
@@ -39,11 +39,15 @@ def checkout_problem(node, order, *, correction=False):
                 layout.worktree(path)  # Older placement hints omit the branch.
         else:
             checkout = repository(layout, slug, order.get("repo"))
+            if order.get("base_commit") and not base_matches(checkout, order["base_commit"]):
+                return "project base changed"
             if correction:
                 check_correction(layout, slug, order["order_id"], checkout)
     except (OSError, ValueError, TypeError) as exc:
         if str(exc).startswith("wrong branch:"):
             return "wrong branch for requested worktree"
+        if str(exc) in ("canonical clone missing", "canonical clone missing for project"):
+            return "canonical clone missing for project"
         if str(exc) in ("multiple canonical clones, specify --repo",
                         "prepared workspace does not match the requested repository"):
             return str(exc)
@@ -162,10 +166,10 @@ def snapshot(store, name, report, node, default_mib=1024):
         quota = resources.public_quota(p, now=now)
         if not sync.fresh(p.get("at"), now, node["ttl"], desk_local=True):
             capacity = "provider observation stale"
-            quota.pop("quota_pct", None)
+            resources.expire_quota(quota)
         elif p.get("until", 0) <= now or ("quota_until" in p and p["quota_until"] <= now):
             capacity = "pool window expired"
-            quota.pop("quota_pct", None)
+            resources.expire_quota(quota)
         free = 0 if capacity else p["free"] - reserved
         if p.get("active_login"):
             # This limit belongs to the host. Sessions from other pools use it too.
@@ -304,6 +308,20 @@ class Destination:
         store = Store(self.db)
         with closing(store.db):
             action = body.get("action")
+            if action in ("changes", "answer", "revise"):
+                from . import coding
+                result = coding.respond(store, self.name, source, project, body, self.config.get("node"))
+                if result.get("accepted") is True:
+                    from . import feedback
+                    # Publish only after the acceptance has committed. A lost
+                    # response replays the same file on this attempt.
+                    run = store.rows("SELECT run FROM attempt WHERE task=? AND generation=?",
+                                     result["task"], result["generation"])[0]["run"]
+                    try:
+                        feedback.deliver(store, run, result["revision"])
+                    except coding.ERRORS:
+                        result["pending"] = True
+                return dict(result, request=key, destination=self.name)
             if action == "terminal":
                 from . import terminal
                 envelope = dict(request=key, destination=self.name)
@@ -317,6 +335,9 @@ class Destination:
                 node = self.config["node"]
                 result = snapshot(store, self.name, self.report, node, self.config.get("default_mib", 1024))
                 result["receiver_revision"] = self.receiver_revision
+                if self.config.get("node", {}).get("os") == "Linux" and (
+                        not result.get("launcher_revision") or result["launcher_revision"] == self.receiver_revision):
+                    result["coding_version"] = 1
                 result["can_reassign"] = True
                 result["terminal_stream"] = (source in self.config.get("terminal_hosts", [])
                                              and desktop.supervised(node))
@@ -368,6 +389,8 @@ class Destination:
                 if not reassignment.approved(self.config, store, source, project, key, body, transfer):
                     return dict(request=key, destination=self.name, pending=True, blocker="unconfirmed release")
             if action in ("adopt", "submit"):
+                if (body.get("capture_changes") or body.get("base_commit")) and self.config.get("node", {}).get("os") != "Linux":
+                    return dict(request=key, destination=self.name, error="work kind unavailable: private change capture")
                 if body.get("target") != self.name:
                     return dict(error="order target mismatch")
                 if body.get("input_digest"):
@@ -421,7 +444,7 @@ def deliver(config):
         time.sleep(config.get("interval", 15))
 
 
-def serve(config, root):
+def serve(config, root, *, config_path=None):
     os.umask(0o077)
     root.mkdir(parents=True, mode=0o700, exist_ok=True)
     if root.resolve() != root or root.stat().st_mode & 0o077 or root.stat().st_uid != os.geteuid():
@@ -438,6 +461,9 @@ def serve(config, root):
         bundled_skill.reconcile(Path.home(), config["node"])
         peer = Destination(config, network.name, root, LocalRoutes(config, root, network.name))
         with network.listen(peer.accept, stream=peer.stream) as listener:
+            if config.get("recover_login") is True:
+                from . import collector
+                threading.Thread(target=collector.recover, args=(config, config_path), daemon=True).start()
             threading.Thread(target=peer.run, daemon=True).start()
             threading.Thread(target=deliver, args=(config,), daemon=True).start()
             listener.serve_forever()

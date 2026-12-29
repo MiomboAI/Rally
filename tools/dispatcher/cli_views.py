@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from .resources import public_quota
+
 
 _SELECTION = {
     "pinned": "You selected this worker.",
@@ -49,8 +51,16 @@ def _worker(task):
     return task.get("machine") or task.get("target")
 
 
+def _reset(at):
+    if at is not None:
+        try:
+            return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%d %H:%M")
+        except (ValueError, OverflowError, OSError):
+            return None
+
+
 def _load(reply):
-    rows, warnings = [], []
+    rows, warnings, quotas = [], [], []
     for name, machine in sorted(reply["machines"].items()):
         state = machine.get("state")
         if state in ("idle", "busy", "full") and not machine.get("unreachable"):
@@ -67,8 +77,19 @@ def _load(reply):
             if pool.get("registration_warning"):
                 warnings.append(f"Warning  {_text(name)}  {_text(pool.get('harness'))}  "
                                 + _text(pool["registration_warning"]))
+            if slots is None or machine.get("stale_at"):
+                continue
+            quota = public_quota(pool)
+            if "quota_pct" in quota:
+                weekly = f"{quota['weekly_pct']:g}%" if "weekly_pct" in quota else None
+                quotas.append((name, pool.get("harness"), f"{quota['quota_pct']:g}%",
+                               _reset(quota.get("quota_resets_at")), weekly, _reset(quota.get("weekly_resets_at"))))
     headers = ("MACHINE", "STATE", "USED/TOTAL", "ACTIVE", "QUEUED", "SPARE MiB", "BLOCKER")
-    return _table(headers, rows) + list(dict.fromkeys(warnings))
+    lines = _table(headers, rows) + list(dict.fromkeys(warnings))
+    if quotas:
+        lines.append("")
+        lines.extend(_table(("MACHINE", "HARNESS", "LOWEST LEFT", "RESET UTC", "WEEKLY LEFT", "WEEKLY RESET UTC"), quotas))
+    return lines
 
 
 def _listing(reply):

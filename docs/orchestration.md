@@ -7,6 +7,9 @@ is required.
 
 Use `rally` after installation or `tools/rally` from a checkout.
 
+For a plan that waits for verified dependencies, use [private coding workflows](coding.md).
+The labels below are also available on independent orders.
+
 ## Link related orders
 
 For a release review, one agent might ask one worker to check migration

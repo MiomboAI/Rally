@@ -7,7 +7,7 @@ from . import mailbox
 
 
 SETTINGS = ("harness", "model", "provider", "effort", "fast", "persistent", "scope", "mib",
-            "orchestrator", "workflow")
+            "orchestrator", "workflow", "capture_changes")
 
 
 def _require(condition):

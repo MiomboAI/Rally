@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS finding(
  PRIMARY KEY(source,id));
 CREATE TABLE IF NOT EXISTS output(
  task TEXT PRIMARY KEY, run TEXT, value TEXT);
+CREATE TABLE IF NOT EXISTS coding_result(
+ run TEXT PRIMARY KEY REFERENCES attempt(run), value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS coding_revision(
+ run TEXT NOT NULL REFERENCES attempt(run), revision TEXT NOT NULL, parent TEXT NOT NULL,
+ request TEXT NOT NULL, value TEXT, PRIMARY KEY(run,revision), UNIQUE(run,parent));
 CREATE TABLE IF NOT EXISTS task(
  id TEXT PRIMARY KEY, job TEXT NOT NULL, state TEXT NOT NULL, generation INTEGER DEFAULT 0,
  due REAL NOT NULL, why TEXT DEFAULT '{}', checkpoint TEXT, result TEXT, created REAL NOT NULL);

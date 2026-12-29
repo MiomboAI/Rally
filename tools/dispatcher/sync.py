@@ -20,6 +20,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_open_repair ON repair(machine)
 
 
 WORKER_CLOCK_SKEW_SECONDS = 120
+REPAIR_RETRY_SECONDS = 60
 
 
 def fresh(at, now, ttl, *, desk_local=False):
@@ -121,6 +122,19 @@ def registration_warning(harness, node, sample, now):
         return _registration_status(harness, node, sample, now, ["*"])
 
 
+def registration_advice(reason):
+    """Return a local remedy without exposing private registration details."""
+    if not isinstance(reason, str) or "registration" not in reason:
+        return ""
+    if "conflict" in reason or "review" in reason:
+        return "Review local registration conflicts in latest.json. Existing entries stay in place."
+    if "discovery" in reason:
+        return "Check the worker's clock and fresh discovery against node.sync before retrying."
+    if "declared registration" in reason:
+        return "Check repairs in latest.json. Only missing links to declared sources can be added automatically."
+    return "Check node.sync and required_registrations against the worker's installed skills and MCP servers."
+
+
 def history(store):
     store.db.executescript(SCHEMA)
     return [dict(row, actions=json.loads(row["actions"]))
@@ -172,6 +186,16 @@ def reconcile_node(store, routes, name, node, sample, previous):
             previous = None
     if not actions:
         return {"state": "review" if review else "clean", "review": review}
+    # Discovery still runs on every cycle. Back off only for the same failed
+    # additions. A changed declaration or a different gap is actionable now.
+    if not previous:
+        recent = store.rows("SELECT * FROM repair WHERE machine=? ORDER BY rowid DESC LIMIT 1", name)
+        if recent and recent[0]["state"] == "failed":
+            last = recent[0]
+            if (last["declaration"] == declaration and json.loads(last["actions"]) == actions
+                    and 0 <= now - last["updated"] < REPAIR_RETRY_SECONDS):
+                return dict(state="retry", task=last["id"], actions=actions, review=review,
+                            retry_at=last["updated"] + REPAIR_RETRY_SECONDS)
     task = previous["id"] if previous else enqueue(store, name, declaration, actions)
     transition(store, task, "running")
     request = dict(worker=sample["worker"], sync=views)

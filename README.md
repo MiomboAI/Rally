@@ -19,7 +19,7 @@
 
 <p align="center">
   <a href="https://github.com/MiomboAI/Rally/actions/workflows/conformance-tools.yml"><img src="https://img.shields.io/github/actions/workflow/status/MiomboAI/Rally/conformance-tools.yml?branch=main&amp;label=tests%20%2B%20evals&amp;style=flat-square&amp;labelColor=193536" height="19" alt="Tests and evaluations on main"></a>
-  <a href="docs/evaluations.md"><img src="https://img.shields.io/badge/scenarios-9-0D1B37?style=flat-square&amp;labelColor=193536" height="19" alt="Offline evaluations, 9 scenarios"></a>
+  <a href="docs/evaluations.md"><img src="https://img.shields.io/badge/scenarios-11-0D1B37?style=flat-square&amp;labelColor=193536" height="19" alt="Offline evaluations, 11 scenarios"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0D1B37?style=flat-square&amp;labelColor=193536" height="19" alt="MIT license"></a>
 </p>
 
@@ -54,6 +54,16 @@ Prefer the browser? Start `rally dashboard --allow-submit` on an enrolled
 machine you own. From its private HTTPS page, choose [New task](docs/dashboard.md#send-a-task-from-the-dashboard).
 Preview placement before sending your brief. Only the host’s Tailscale
 owner can submit, and the option is off by default.
+
+## Review the changes together.
+
+Give one agent the storefront and another the checkout API. Each works in
+its own Git checkout. A read-only reviewer can check both patches before
+a final agent combines them and runs the tests.
+
+Use [private coding workflows](docs/coding.md) to answer questions, inspect
+the diff and screenshots, or send a change back to the original session.
+Your initiating computer keeps the result even when a worker goes offline.
 
 ## Manage skills and MCP servers across your tailnet.
 
@@ -212,6 +222,7 @@ Omit `--human` for JSON.
 | View activity or open a running task’s terminal | [Dashboard](docs/dashboard.md) |
 | Compare tools, skills and MCP servers or review changes | [Fleet inventory](docs/inventory.md) |
 | Delegate and track related orders across workers | [Agent workflows](docs/orchestration.md) |
+| Run parallel edits, answer questions and inspect changes | [Private coding workflows](docs/coding.md) |
 | Set per-task memory and diagnose capacity | [Resources](docs/resources.md) |
 | Understand placement, trust and recovery | [Architecture](docs/architecture.md) |
 | Configure execution modes and local meters | [Worker guide](tools/dispatcher/README.md#workers) |

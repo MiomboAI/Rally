@@ -304,6 +304,26 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(report["node-a"]["state"], "failed")
         self.assertEqual(sync.history(self.store)[0]["state"], "failed")
 
+    def test_unverified_additions_retry_only_after_cooldown_with_fresh_discovery(self):
+        before = self.routes.probe()
+        with patch.object(self.routes, "request", return_value={}):
+            first = sync.reconcile(self.store, self.routes, before)["node-a"]
+        self.assertEqual(first["state"], "failed")
+        again = self.routes.probe()
+        with patch.object(self.routes, "request") as send:
+            retry = sync.reconcile(self.store, self.routes, again)["node-a"]
+            self.assertEqual(retry["state"], "retry")
+            self.assertEqual(retry["task"], first["task"])
+            self.assertEqual(len(sync.history(self.store)), 1)
+            with patch.object(self.store, "clock", return_value=retry["retry_at"] + 120):
+                self.assertEqual(sync.reconcile(self.store, self.routes, again)["node-a"]["state"], "unknown")
+            send.assert_not_called()
+        with patch.object(self.store, "clock", return_value=retry["retry_at"]):
+            after = sync.reconcile(self.store, self.routes, self.routes.probe())["node-a"]
+        self.assertEqual(after["state"], "succeeded")
+        self.assertEqual(len(sync.history(self.store)), 2)
+        self.assertFalse(self.store.active())
+
 
 class CapabilityAndHygieneTests(unittest.TestCase):
     def test_executable_discovery_is_live_and_never_runs_the_executable(self):
