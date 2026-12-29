@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from . import mailbox, orders
+from . import mailbox, orders, queue_reasons
 
 PAGE = 20
 
@@ -51,10 +51,11 @@ def receipt(store, task):
             details["provider"] = job["provider"]
     if job.get("moved_from"):
         details["moved_from"] = job["moved_from"]
-    return dict(id=task, ids=ids or [task], state=row["state"], target=job.get("target"), harness=job.get("harness"),
-                model=job.get("model"), effort=job.get("effort"), fast=job.get("fast"),
-                persistent=job.get("persistent"), scope=job.get("scope"), mib=job.get("mib"),
-                **orders.lineage(job, strict=False), **details, **public_progress(row["why"], row["state"]))
+    reply = dict(id=task, ids=ids or [task], state=row["state"], target=job.get("target"), harness=job.get("harness"),
+                 model=job.get("model"), effort=job.get("effort"), fast=job.get("fast"),
+                 persistent=job.get("persistent"), scope=job.get("scope"), mib=job.get("mib"),
+                 **orders.lineage(job, strict=False), **details, **public_progress(row["why"], row["state"]))
+    return queue_reasons.progress(reply)
 
 
 def public_progress(why, state):
@@ -126,8 +127,9 @@ def view(store, *, task=None, before=None, include_finished=False):
         attempts = store.rows("""SELECT generation,machine,session,started,finished FROM attempt
                                  WHERE task=? ORDER BY generation DESC LIMIT 50""", task)
         count = store.rows("SELECT count(*) AS n FROM attempt WHERE task=?", task)[0]["n"]
-        return dict(task=tasks[0], attempts=list(reversed(attempts)), attempt_count=count)
-    return dict(tasks=tasks, before=rows[PAGE - 1]["cursor"] if len(rows) > PAGE else None)
+        return dict(task=queue_reasons.progress(tasks[0]), attempts=list(reversed(attempts)), attempt_count=count)
+    return dict(tasks=[queue_reasons.progress(task) for task in tasks],
+                before=rows[PAGE - 1]["cursor"] if len(rows) > PAGE else None)
 
 
 def submit(store, config, source, project, key, body, at, *, check=None, automatic=False, transfer=None):

@@ -95,7 +95,7 @@ nav a{white-space:nowrap}
   #inv-controls #inv-refresh{font-size:0;gap:0}
   #inv-summary{font-size:11px}
   #inv .activity-head{padding:11px;gap:10px}
-  #inv .segment button{font-size:12px;padding:6px 4px;gap:4px}
+  #inv .segment button{font-size:12px;padding:6px 4px;gap:4px;min-height:40px}
   #inv .segment .icon{display:none}
   #inv .actions{gap:7px}
   #inv .actions select{flex:1;min-width:0;padding-inline:5px;font-size:12px}
@@ -113,7 +113,8 @@ nav a{white-space:nowrap}
   .inv-head .badge{margin:0;width:34px;height:34px}
   .inv-line,.inv-bottom{gap:7px}
   .inv-line b,.inv-group h3{font-size:13px}
-  .inv-line .control{padding-inline:8px;font-size:11.5px}
+  .inv-line .control{padding-inline:8px;font-size:12px;height:40px}
+  .inv-bottom{padding-bottom:max(16px,env(safe-area-inset-bottom))}
   .inv-command{flex-direction:column}
   .inv-log{padding:0 14px}
   .inv-log .inv-line{flex-wrap:wrap}

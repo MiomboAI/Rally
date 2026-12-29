@@ -1,6 +1,22 @@
 """Opt-in terminal views of public fleet metadata."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
+
+_SELECTION = {
+    "pinned": "You selected this worker.",
+    "only_match": "Only this worker matched the request.",
+    "ready": "This worker is ready and the next choice is waiting.",
+    "provider": "Provider capacity is available here.",
+    "capacity": "The local resource checks passed here.",
+    "headroom": "Best resource and provider headroom score.",
+    "queue_depth": "Shorter queue than the next choice.",
+    "sessions": "Fewer occupied sessions than the next choice.",
+    "load": "Lower reported load than the next choice.",
+    "name": "Worker name broke a tie.",
+}
+
 
 def _text(value):
     if value is None or value == "":
@@ -89,16 +105,22 @@ def _details(task):
         ("Version", verification.get("version")), ("Confined", verification.get("confined")),
         ("Blocker", _blocker(task)), ("Fallback", task.get("fallback")),
     ]
+    due = task.get("retry_at")
+    if task.get("state") == "queued" and type(due) in (int, float) and 0 < due < 253402300799:
+        values.append(("Retry after", datetime.fromtimestamp(due, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")))
     return [f"{label:<11} {_text(value)}" for label, value in values if value is not None and value != ""]
 
 
 def render(action, reply):
     if action == "preflight" and "workers" in reply:
-        rows = [(name, "ready" if row["ready"] else "blocked", row.get("mib"), ", ".join(row["reasons"]))
+        rows = [(name, row.get("availability") or ("ready" if row["ready"] else "blocked"),
+                 row.get("mib"), ", ".join(row["reasons"]))
                 for name, row in reply["workers"].items()]
         lines = _table(("WORKER", "STATE", "MiB", "REASONS"), rows)
         if reply.get("target"):
             lines.append("Selected  " + _text(reply["target"]) + "  " + _settings(reply))
+            if reply.get("selection") in _SELECTION:
+                lines.append(_SELECTION[reply["selection"]])
         if not rows:
             lines.append(_text(reply.get("error") or "No workers available"))
     elif "error" in reply:

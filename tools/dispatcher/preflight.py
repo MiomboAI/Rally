@@ -1,9 +1,23 @@
 """Read-only order assessment. Only placement labels leave the initiating machine."""
 
-from . import mailbox, orders, resources, scope
+from . import mailbox, orders, queue_reasons, resources, scope
 
 
 SETTINGS = ("harness", "model", "effort", "provider", "fast", "persistent")
+RANK = ("ready", "provider", "capacity", "headroom", "queue_depth", "sessions", "load", "name")
+
+
+def _selection(eligible, target, pinned):
+    """Explain the first difference from the next candidate in the actual ranking."""
+    if target is None:
+        return None
+    if pinned:
+        return "pinned"
+    if len(eligible) == 1:
+        return "only_match"
+    best = eligible[target]
+    second = min(value for name, value in eligible.items() if name != target)
+    return next(key for key, a, b in zip(RANK, best, second) if a != b)
 
 
 def resolve(config, settings, now):
@@ -67,8 +81,9 @@ def assess(load, order, floor_mib=0):
     for name, row in load.items():
         if name not in candidates:
             if row.get("role") != "initiator-only":
-                workers[name] = dict(ready=False, reasons=[row.get("reason") or row.get("blocker")
-                                                          or "worker unreachable"])
+                workers[name] = dict(ready=False, availability="unknown",
+                                     reason_codes=["offline" if row.get("unreachable") else "probe"],
+                                     reasons=[row.get("reason") or row.get("blocker") or "worker unreachable"])
             continue
         matching = [p for n, p in choices if n == name and (p["harness"], p["model"]) == (harness, model)]
         reasons, waits = [], []
@@ -113,10 +128,12 @@ def assess(load, order, floor_mib=0):
             cost = resources.score(row, usable, memory, order.get("heavy", False))
             eligible[name] = (not (ready and capacity), not ready, not capacity, cost,
                               row["queued"], row["occupied"], row.get("load") or 0, name)
-        workers[name] = dict(ready=not reasons and not waits, mib=memory,
-                             reasons=list(dict.fromkeys(reasons + waits)))
+        diagnostics = list(dict.fromkeys(reasons + waits))
+        workers[name] = dict(ready=not reasons and not waits, mib=memory, reasons=diagnostics,
+                             **queue_reasons.preview(row, diagnostics))
     target = min(eligible, key=eligible.get) if eligible else None
     report = dict(ready=bool(target and workers[target]["ready"]), target=target,
+                  selection=_selection(eligible, target, order.get("target") == target),
                   harness=harness, model=model, workers=workers)
     if not target:
         reasons = [name + ": " + ", ".join(row["reasons"]) for name, row in workers.items()]

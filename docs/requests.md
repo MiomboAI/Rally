@@ -59,6 +59,51 @@ checks again on submission and before launch. A queued receipt can carry
 a blocker immediately. A worker with multiple canonical clones needs
 `--repo NAME` to identify one.
 
+### Why Rally chose a worker
+
+In JSON, `target` names the proposed worker and `selection` explains the
+choice. A named target returns `pinned` when eligible. Automatic selection
+returns `only_match` if just one worker qualifies. If several qualify,
+Rally reports the first check that separated the chosen worker from the
+next candidate in the actual ranking.
+
+| Selection | What decided the choice |
+| --- | --- |
+| `ready` | All checks passed here while the next candidate was waiting. |
+| `provider` | Both workers were waiting. This one had provider capacity. |
+| `capacity` | This worker passed the local resource checks. |
+| `headroom` | The combined resource and quota score favored this worker. |
+| `queue_depth`, `sessions`, `load` | A shorter queue, fewer occupied slots or lower reported load broke the tie. |
+| `name` | The measured factors tied. Rally used the worker name. |
+
+No eligible destination gives `null` for both fields. Always check `ready`
+separately. A proposed worker can still be busy.
+
+Each `workers` entry includes `availability` and an ordered, deduplicated
+`reason_codes` list. A `ready` worker has an empty list. A `busy` worker
+has a current capacity or workspace constraint. An `incompatible` worker
+needs a change to the request, checkout, registration or configuration.
+An `unknown` result means the evidence is missing, stale or unrecognized.
+Use the codes for display logic. Older clients can still use `reasons`.
+
+| Reason codes | What to check |
+| --- | --- |
+| `load`, `memory`, `session_limit`, `workspace_busy` | Wait for lower load, more spare RAM, a free local slot or the selected workspace. |
+| `provider_limit` | Check provider capacity. The worker can have free local slots. |
+| `memory_limit` | The request exceeds the configured memory ceiling. Check the budget or select a compatible worker. |
+| `project_missing`, `project_ambiguous`, `project_unavailable` | Check the project, repository and branch on that worker. |
+| `unsupported`, `capability`, `model`, `settings` | Check worker policy, available tools, the exact model and ordered modes. |
+| `provider_unavailable`, `provider_unknown` | Check provider access and the freshness of its observations. |
+| `offline`, `probe`, `unknown` | Recheck reachability and worker measurements before relying on the result. |
+| `preparation`, `verification` | Watch the original task for a retry or confirmation. Keep the same order. |
+
+Blocked queued and held tasks also report `reason_codes` in `status`
+and `list`. The sender recognizes known messages from older workers.
+New workers can include the same field in the initial receipt. A receipt
+records acceptance, so use task status for later changes. Where supplied,
+`retry_at` is the earliest retry time in Unix seconds. It cannot predict
+when execution will start. Never calculate a start time from queue depth.
+
 ## Correct a queued task
 
 ```sh

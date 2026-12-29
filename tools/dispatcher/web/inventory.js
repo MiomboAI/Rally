@@ -413,6 +413,8 @@ function inventoryPage() {
     }
     if (d.kind!==undefined) {
       kind=d.kind;
+      const section=kind==="skill"?"/skills":kind==="mcp"?"/mcp":"";
+      window.history.replaceState(null,"","#inventory"+section);
       el("search").value=el("filter").value=el("engine").value="";
       page=0;
     }
@@ -453,9 +455,10 @@ function inventoryPage() {
   }
   for (const parent of [drawer,el("controls"),$("inv")]) parent.addEventListener("click",handle);
   drawer.onclick=e=>{if (e.target===drawer && e.clientX<drawer.getBoundingClientRect().left) drawer.close();};
-  function visit(route) {
+  function visit(route,tab) {
     const wasActive=active();
     current=["inventory","changes"].includes(route)?route:"";
+    if (current==="inventory") kind=tab||"capability";
     if (drawer.open) drawer.close();
     $("monitor").hidden=$("monitor-controls").hidden=active();
     $("inv").hidden=el("summary").hidden=el("controls").hidden=!active();
