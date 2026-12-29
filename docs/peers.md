@@ -109,7 +109,9 @@ rally collect --watch
 
 If the local login can change and only quota windows are reported,
 use [`--active-login`](collector.md) in place of `--dedicated`. Keep
-`rally collect --watch` running. Quota and model evidence then follow the
+`rally collect --watch` running or enable the optional Linux
+[receiver fallback](collector.md#let-the-receiver-recover-stale-readings)
+with `--recover-login`. Quota and model evidence then follow the
 current login. The worker uses its own resource limits without assuming a
 provider concurrency cap.
 
@@ -157,6 +159,16 @@ even without `--live`. An unreachable device is an error. A busy pool or a revis
 difference can give a warning. Use `rally load --human` for details.
 Diagnostics never launch tasks or change configuration. Only a real
 launch can confirm the effective settings.
+
+Use `rally doctor --live --project sample` to check the canonical
+checkout on each worker. Add `--repo example` to disambiguate multiple
+checkouts. A missing checkout produces a warning for that worker.
+If no worker confirms the checkout, the command reports an error.
+Check the spelling and any declared mount or
+select another worker. The check sends only the project and optional
+repository selectors with the load request. It never clones a project,
+creates a worktree or moves an order. The report also gives recovery
+steps for stale readings, login changes and registration drift.
 
 Skill and MCP drift is advisory by default. Use
 [`node.required_registrations`](sync.md#choosing-what-blocks-admission) to

@@ -33,8 +33,36 @@ Wait for an `ok` response. In a second terminal run `rally doctor`, then
 `rally serve`. Keep the collector running while the worker takes orders.
 Ctrl+C stops collection. For an external scheduler, `rally collect` takes
 one reading and exits. Watch mode retries every 30 seconds. The default
-observation lifetime is 90 seconds. A receiver service by itself does
-not refresh the evidence.
+observation lifetime is 90 seconds.
+
+## Let the receiver recover stale readings
+
+Linux workers using `--active-login` can opt into collection in the
+receiver's own environment. The fallback is off by default. For a new
+worker, start with one reading to confirm the installed CLI and login.
+
+```sh
+rally init --peer laptop-a --worker node-a --harness codex --pool pool-a --active-login --recover-login
+rally collect
+rally doctor
+rally serve
+```
+
+For an existing active-login worker, set `"recover_login": true` in the
+private roster and follow the [receiver restart procedure](peers.md#run-the-worker-receiver).
+Use `rally doctor` to check the configuration. A running
+`rally collect --watch` keeps its exclusive lock. Once the lock is
+free, the receiver checks every five seconds for a missing observation,
+a reset window or a refresh due after 30 seconds or half the observation
+lifetime, whichever comes first. A failed reading removes the previous
+capacity from consideration. New work waits for verified evidence.
+
+Recovery uses the same collector and private file checks as manual
+collection. The receiver checks the saved opt-in before each attempt.
+It leaves other meters alone, never installs software and never signs in
+or switches accounts. It leaves queued orders and running sessions in
+place. If recovery stalls, check roster ownership, the receiver's PATH
+and clock, and whether another collector holds the lock.
 
 ## Add active login to a worker with other harnesses
 
@@ -72,6 +100,15 @@ over standard input and output. It requests account status, current quota
 windows and the visible model list. It uses the provider's recommended
 model family and picks its newest visible numeric release. The collector
 sends no prompt, opens no task and requests no change to the login.
+It reads the account again after the quota and model checks. If the
+reported account changes during collection, Rally discards the mixed
+reading and waits for a complete observation of the new login.
+
+Use `rally load --human` to compare the lowest remaining percentage
+with the weekly percentage. Rally shows a weekly figure only when the
+provider identifies exactly one seven-day window. A short window can
+be exhausted while the weekly allowance still has room. Each reset
+requires another reading before new work can start.
 
 The response includes the selected model and `local_limit`, which is
 `node.slots` in active mode and one in dedicated mode. Provider

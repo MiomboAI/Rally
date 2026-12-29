@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from . import client, mailbox, mesh, orders
+from . import client, mailbox, mesh, orders, sync
 
 
 OPTIONS = {"project", "repo", "harness", "target", "scope"}
@@ -21,6 +21,7 @@ PROVIDER_MESSAGES = {
     "provider observation stale": "Waiting for a fresh provider reading.",
     "provider observation stale or in the future": "Waiting for a fresh provider reading.",
     "active login observation stale or in the future": "Waiting for a fresh login reading.",
+    "active login changed during collection": "Login changed during collection. Waiting for a complete reading.",
     "active login or quota not verified, check rally collect":
         "Could not verify the active login or quota. Check rally collect on the worker.",
     "provider signed out in worker runtime": "The worker is signed out of the provider.",
@@ -40,6 +41,11 @@ def _reason(text):
         return text
     if text == "multiple canonical clones, specify --repo":
         return "Multiple checkouts. Specify a repository."
+    if text == "canonical clone missing for project":
+        return "Checkout missing. Check the project and repository or choose another worker."
+    if isinstance(text, str) and text.partition(" ")[0] in orders.ADAPTERS:
+        if hint := sync.registration_advice(text):
+            return "Required registration unavailable. " + hint
     if text == "native worker cannot serve this workspace or mode":
         return "This worker needs a new worktree. Choose Allow edits or use another worker."
     if isinstance(text, str) and len(text) <= 160 and re.fullmatch(

@@ -61,6 +61,8 @@ def apply(store, config, source, project, key, body, check_repo):
             return dict(amended=task, revisions=prior[0]["revision"])
         if job.get("revisions", 0) != revision:
             raise ValueError("order changed during correction, check current status")
+        if job.get("workflow") and (job.get("base_commit") or job.get("capture_changes")):
+            raise ValueError("a coding plan requires the original approved settings")
         if (row["state"] != "queued" or job.get("resume_id")
                 or store.rows("SELECT 1 FROM effect WHERE task=?", task)
                 or any(a["finished"] is None or a["failure"] != "preparation" for a in store.history(task))):

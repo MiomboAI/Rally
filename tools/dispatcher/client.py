@@ -137,6 +137,9 @@ def send(network, home, key, body):
         return preflight.inspect(network, home, key, orders.body(body))
     if body is not None and body["action"] == "amend":
         return amend.send(network, key, project, body)
+    if body is not None and body["action"] in ("changes", "answer"):
+        from . import coding
+        return coding.send(network, home, key, body)
     if body is not None and body["action"] == "cancel":
         if set(body) != {"action", "task"}:
             raise ValueError("specify one task or request ID")

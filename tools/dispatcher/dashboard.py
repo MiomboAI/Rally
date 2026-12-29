@@ -79,7 +79,7 @@ def public_machine(row):
     for pool in pools if isinstance(pools, list) else ():
         if isinstance(pool, dict):
             public = fields(pool, keys)
-            public.update(dashboard_resources.numbers(pool, dashboard_resources.QUOTA))
+            public.update(dashboard_resources.quota(pool))
             if isinstance(pool.get("registration_warning"), str):
                 public["registration_warning"] = pool["registration_warning"][:240]
             machine["pools"].append(public)

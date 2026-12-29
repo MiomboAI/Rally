@@ -34,9 +34,15 @@ const resources = (() => {
     return (m.pools||[]).map(p=>{
       const left = quota(m,p);
       const dated = left==="Stale" || left==="Undated";
+      const weekly = !dated && left!=="—" && measured(p.quota_until) && measured(p.quota_resets_at)
+        && p.quota_resets_at>=p.quota_until
+        && measured(p.weekly_pct) && p.weekly_pct>=p.quota_pct && p.weekly_pct<=100
+        && measured(p.weekly_resets_at) && p.weekly_resets_at>=p.quota_until;
       const windows = left==="—" ? [["Quota remaining","Unreported"]] :
-        [["Quota remaining",dated && measured(p.quota_pct) ? left+" · last value "+percent(p.quota_pct) : left],
-         ["Window resets",stamp(p.quota_resets_at)],["Measured",stamp(p.quota_at)],
+        [[weekly?"Lowest remaining":"Quota remaining",dated && measured(p.quota_pct) ? left+" · last value "+percent(p.quota_pct) : left],
+         ["Window resets",stamp(p.quota_resets_at)],
+         ...(weekly?[["Weekly remaining",percent(p.weekly_pct)],["Weekly reset",stamp(p.weekly_resets_at)]]:[]),
+         ["Measured",stamp(p.quota_at)],
          ["Fresh until",p.quota_until ? stamp(p.quota_until) : null]];
       return section(label(p),[["Model",p.model],...windows,
         ["Provider slots",p.provider_slots],["Local slot limit",p.local_limit],["Worker allocation",p.worker_share],

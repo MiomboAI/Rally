@@ -148,7 +148,7 @@ def configured(config, pool, ttl, now=None, *, include_quota=False):
             return read(config["login_cache"], pool, ttl, now, local_slots=slots, include_quota=include_quota)
         except PoolUnavailable:
             raise
-        except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
+        except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError) as exc:
             reason = ("active login observation stale or in the future" if str(exc) == "provider observation stale or in the future"
                       else "active login or quota not verified, check rally collect")
             raise PoolUnavailable(reason, pool, dict(harness=HARNESS), until=now + ttl) from None
@@ -161,10 +161,10 @@ def configured(config, pool, ttl, now=None, *, include_quota=False):
 
 
 def _quota_summary(windows, observed, deadline, now):
-    """Expose the tightest validated window only. Never forward labels or account data."""
+    """Expose the tightest window and an explicitly measured week, never raw labels."""
     if not windows or not isinstance(windows, list):
         return {}
-    checked = []
+    checked, weekly = [], []
     for window in windows:
         if not isinstance(window, dict) or window.get("status") not in ("ok", "capped", "exhausted"):
             return {}
@@ -176,9 +176,14 @@ def _quota_summary(windows, observed, deadline, now):
         if not number(pct) or pct > 100 or reset <= now:
             return {}
         checked.append((pct, reset))
+        if type(window.get("window_minutes")) is int and window["window_minutes"] == 7 * 24 * 60:
+            weekly.append((pct, reset))
         deadline = min(deadline, reset)
     pct, reset = min(checked)
-    return dict(quota_pct=pct, quota_resets_at=reset, quota_at=observed, quota_until=deadline)
+    result = dict(quota_pct=pct, quota_resets_at=reset, quota_at=observed, quota_until=deadline)
+    if len(weekly) == 1:
+        result.update(weekly_pct=weekly[0][0], weekly_resets_at=weekly[0][1])
+    return result
 
 
 def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, local_slots=None, include_quota=False):
@@ -229,6 +234,9 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, loca
             identity["model"] = provider.get("model")
         raise PoolUnavailable(SIGNED_OUT, pool, identity, until=min(times) + ttl)
     if builtin and provider.get("status") == "unavailable":
+        if local_slots is not None and provider.get("issue") == "login_changed":
+            raise PoolUnavailable("active login changed during collection", pool, dict(harness=HARNESS),
+                                  until=min(times) + ttl)
         raise ValueError(COLLECTOR_UNAVAILABLE)
     if "auth_state" in provider and provider["auth_state"] != "signed_in":
         raise ValueError("provider sign-in state unknown")
@@ -237,7 +245,9 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, loca
             or not isinstance(provider.get("model"), str) or not provider["model"].strip()):
         raise ValueError("provider active login is unverified")
     windows = quota.get("windows") if builtin else quota["windows"]
-    summary = _quota_summary(windows, min(times), min(times) + ttl, now) if include_quota else {}
+    summary = {}
+    if include_quota and provider.get("auth_verified") is True and provider.get("model_verified") is True:
+        summary = _quota_summary(windows, min(times), min(times) + ttl, now)
     if quota["status"] in ("capped", "exhausted"):
         raise PoolUnavailable("pool " + quota["status"], pool, provider, quota=summary)
     if builtin and not windows:

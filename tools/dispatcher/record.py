@@ -22,6 +22,9 @@ def command(node, job, attempt, restored):
         brief += f" You are reviewer {job['member']} of {job['agents']}. Use the corresponding assignment."
     if job.get("input_digest"):
         brief += " Read the verified input directory in FH_INPUT_DIR."
+    if job.get("capture_changes"):
+        from . import coding
+        brief += coding.brief(attempt["run"])
     if job.get("scope") == "read-only":
         brief += (" Project and inputs are read-only. Write your review (up to 16 KiB) to "
                   "$FH_RETURN_DIR/review.md, then its SHA-256 hex digest to $FH_RETURN_DIR/READY.")

@@ -194,6 +194,11 @@ class Engine:
             return
         key = "launch/" + str(attempt["generation"])
         self.store.acknowledge(attempt, key, attempt["run"])
+        if (job.get("capture_changes") and not status.get("failure") and not native
+                and (not status.get("ended") or status.get("code") == 0)):
+            from . import coding
+            coding.collect(self.store, job, attempt, self.routes.nodes[attempt["machine"]],
+                           ended=bool(status.get("ended")))
         if job.get("scope") == "read-only" and status.get("output_error") and not status.get("failure"):
             # READY can be observed mid-write. Keep observing the same attempt
             # until exit, when an invalid return overrides any earlier output.

@@ -164,7 +164,10 @@ Open **Machines** and select that worker.
   accounts for the system reserve and memory granted since the probe.
   Compare it with the task budget and any per-task limit.
 - Each subscription shows the percentage left in its most constrained
-  window, when that window resets and when the reading expires. Times
+  window, when that window resets and when the reading expires.
+  **Weekly remaining** and **Weekly reset** appear when the provider
+  identifies a single seven-day window. **Lowest remaining** can be
+  zero even with weekly quota left. All windows must allow work. Times
   use the browser’s time zone. **Stale** marks expired readings. A dash
   or **Unreported** means the worker did not supply a current value.
   Local slot limits describe host capacity. Provider slots appear only

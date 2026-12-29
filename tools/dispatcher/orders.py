@@ -23,7 +23,7 @@ LINEAGE = {
     "workflow": NAME,
     "parent_task": mailbox.KEY,
 }
-FIELDS = {*LINEAGE, "task", "project", "kind", "target", "harness", "model", "provider", "effort",
+FIELDS = {*LINEAGE, "task", "project", "kind", "target", "harness", "model", "provider", "effort", "capture_changes", "base_commit",
           "fast", "persistent", "mib", "heavy", "requires", "repo", "worktree", "branch", "resume_id", "agents", "scope", "input_digest", "owner_order", "ultra_authorization"}
 
 
@@ -44,6 +44,9 @@ def arguments(parser, *, task_required=True):
     parser.add_argument("--workflow", help="public workflow identifier shared across related orders")
     parser.add_argument("--parent-task", help="public Rally task ID of the parent, on any worker")
     parser.add_argument("--scope", choices=["read-only", "worktree"])
+    parser.add_argument("--capture-changes", action="store_true", default=None,
+                        help="return a private snapshot of committed changes from one Linux worktree")
+    parser.add_argument("--base-commit", help="pin a coding task or read-only review to this exact 40-character Git base")
     parser.add_argument("--owner-order", action="store_true", default=None)
     parser.add_argument("--ultra-authorization")
     parser.add_argument("--requires", action="append", help="require a worker capability, repeat for multiple")
@@ -118,6 +121,18 @@ def validate(order):
         raise ValueError("invalid input digest")
     if order.get("scope", "worktree") not in ("read-only", "worktree"):
         raise ValueError("scope must be read-only or worktree")
+    if "capture_changes" in order:
+        if (order.get("capture_changes") is not True or order.get("scope", "worktree") != "worktree"
+                or order.get("agents", 1) != 1 or order.get("kind", "coding") != "coding"
+                or not order.get("project") or ("worktree" in order and not
+                    (order.get("parent_task") and order.get("resume_id") and order.get("persistent")))):
+            raise ValueError("capture requires one coding order in a new worktree or its verified continuation")
+    if "base_commit" in order:
+        if not order.get("capture_changes") and not (order.get("scope") == "read-only"
+                and order.get("kind") == "review" and order.get("project") and "worktree" not in order):
+            raise ValueError("an exact base requires a coding snapshot or a new read-only review")
+        if not isinstance(order["base_commit"], str) or not re.fullmatch("[0-9a-f]{40}", order["base_commit"]):
+            raise ValueError("expected a 40-character base commit")
     if order.get("owner_order", True) is not True:
         raise ValueError("direct orders carry their origin automatically")
     if "ultra_authorization" in order:

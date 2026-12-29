@@ -7,7 +7,8 @@ import shutil
 import subprocess
 import uuid
 
-from . import currency, desktop, mesh, meter, observations, orders, placement, scope
+from . import collector, currency, desktop, mesh, meter, observations, orders, placement, scope, sync
+from .resources import public_quota
 from .setup_cli import ADAPTERS, version
 
 
@@ -57,6 +58,38 @@ def linux(report):
                "The receiver needs a working systemd user manager.")
 
 
+def quota_detail(pool):
+    quota = public_quota(pool)
+    if "quota_pct" not in quota:
+        return ""
+    detail = f" Lowest remaining {quota['quota_pct']:g}%."
+    if "weekly_pct" in quota:
+        detail += f" Weekly remaining {quota['weekly_pct']:g}%."
+    return detail
+
+
+def provider_advice(reason):
+    """Only fixed local guidance may be derived from remote diagnostics."""
+    if not isinstance(reason, str):
+        return ""
+    harness, _, detail = reason.partition(" ")
+    if harness in ADAPTERS:
+        reason = detail
+    if reason.startswith(meter.SIGNED_OUT):
+        return "Provider signed out. Check the worker's current login before collecting again."
+    if reason.startswith("active login changed during collection"):
+        return "Login changed during collection. Wait for a complete reading of the new login."
+    if reason.startswith("active login observation stale"):
+        return "Login reading stale or future-dated. Check rally collect on the worker and verify its clock."
+    if reason.startswith("active login or quota not verified"):
+        return "Login or quota unverified. Check the receiver login and run rally collect on the worker."
+    if reason.startswith(("provider observation stale", "pool window expired")):
+        return "Provider reading expired. Refresh the worker's provider meter and check its clock."
+    if reason.startswith(("pool capped", "pool exhausted")):
+        return "Provider limit reached. Wait for fresh evidence after the reset."
+    return ""
+
+
 def providers(report, config, node, harnesses):
     pools = placement.declared_pools(node)
     if not pools:
@@ -64,7 +97,7 @@ def providers(report, config, node, harnesses):
     for i, pool in enumerate(pools, 1):
         label = f"provider {i}"
         try:
-            row = meter.configured(config, pool, node["ttl"])
+            row = meter.configured(config, pool, node["ttl"], include_quota=True)
             harness = row["harness"]
             if harness not in harnesses or node.get("pools", {}).get(harness, pool) != pool:
                 report.add(label, False, "Match the meter harness to node.pools and node.capabilities.")
@@ -76,11 +109,13 @@ def providers(report, config, node, harnesses):
                 report.add(label, False, "Check shares against measured pool slots and allocate this worker a share.")
                 continue
             if row.get("local_limit"):
-                report.add(label, True, f"Fresh {harness} login, model and quota. Local limit {row['local_limit']}, provider slots unknown.")
+                detail = f"Fresh {harness} login, model and quota. Local limit {row['local_limit']}, provider slots unknown."
             else:
-                report.add(label, True, f"Fresh login, model and capacity evidence for {harness}.")
+                detail = f"Fresh login, model and capacity evidence for {harness}."
+            report.add(label, True, detail + quota_detail(row))
         except meter.PoolUnavailable as exc:
-            report.add(label, False, exc.reason, warning=exc.reason in ("pool capped", "pool exhausted"))
+            detail = provider_advice(exc.reason) or exc.reason
+            report.add(label, False, detail + quota_detail(exc.quota), warning=exc.reason in ("pool capped", "pool exhausted"))
         except FileNotFoundError:
             hint = "Run rally collect --watch." if pool in (config.get("dedicated_pool"), config.get("login_pool")) else (
                 "Configure a local collector and verify pool_cache.")
@@ -184,31 +219,87 @@ def worker(report, config, node, *, live=False):
             report.add(harness + " release", not reason, reason or "Current stable version verified.")
 
 
-def live_workers(report, network):
-    message = dict(request=uuid.uuid4().hex, project="", body=dict(action="load"))
-    for name, row in network.gather(message).items():
-        if name not in network.workers:
-            continue
-        if row.get("unreachable") or row.get("machine") != name or not row.get("state"):
+def checkout(report, name, row):
+    check = name + " checkout"
+    problem = row.get("project_blocker")
+    if row.get("project_available") is True and not problem:
+        report.add(check, True, "Canonical checkout found.")
+        return True
+    if problem == "multiple canonical clones, specify --repo":
+        detail = "Multiple canonical checkouts. Select one with --repo NAME or amend the queued order."
+    elif problem == "canonical clone missing for project":
+        detail = "Canonical checkout missing. Check the project name and mount or choose a worker with the checkout."
+    else:
+        detail = "Checkout unconfirmed. Check the worker's project directory, mounts and receiver version."
+    report.add(check, False, detail, warning=True)
+    return False
+
+
+def recovery_checks(report, name, row):
+    advice = {provider_advice(row.get("blocker"))}
+    reasons = row.get("provider_blockers")
+    if isinstance(reasons, dict):
+        advice.update(provider_advice(reason) for reason in reasons.values())
+    for pool in row.get("pools", []):
+        advice.add(provider_advice(pool.get("blocker")))
+        if row.get("state") in ("idle", "busy", "full") and not row.get("stale_at") and (detail := quota_detail(pool)):
+            harness = pool.get("harness")
+            label = harness if isinstance(harness, str) and harness in ADAPTERS else "provider"
+            report.add(f"{name} {label} quota", True, detail.strip())
+        if hint := sync.registration_advice(pool.get("registration_warning")):
+            advice.add("Optional registration drift. " + hint)
+        if hint := sync.registration_advice(pool.get("capability_blocker")):
+            advice.add("Required registration unavailable. " + hint)
+    for hint in sorted(advice - {""}):
+        report.add(name + " recovery", False, hint, warning=True)
+
+
+def live_workers(report, network, *, project=None, repo=None):
+    body = dict(action="load")
+    if project:
+        body["project"] = project
+    if repo:
+        body["repo"] = repo
+    responses = network.gather(dict(request=uuid.uuid4().hex, project="", body=body))
+    confirmed = False
+    for name in sorted(network.workers):
+        row = responses.get(name) or {}
+        if (not isinstance(row, dict) or row.get("unreachable") or row.get("machine") != name
+                or not row.get("state") or not isinstance(row.get("pools", []), list)
+                or not all(isinstance(p, dict) for p in row.get("pools", []))):
             report.add(name, False, "No confirmed worker response. Check rally serve, transport and peer rosters.")
-        elif row["state"] not in ("idle", "busy") or row.get("occupied", 0) >= row.get("slots", 0):
+            continue
+        if (row["state"] not in ("idle", "busy") or not placement.number(row.get("occupied", 0))
+                or not placement.number(row.get("slots")) or row.get("occupied", 0) >= row["slots"]):
             report.add(name, False, "No confirmed free worker slot. See rally load --human.", warning=True)
-        elif row.get("spare_mib", 0) < row.get("default_mib", 1024):
+        elif (not placement.number(row.get("spare_mib")) or not placement.number(row.get("default_mib", 1024))
+              or row["spare_mib"] < row.get("default_mib", 1024)):
             report.add(name, False, "Insufficient confirmed memory for a default task. See rally load --human.", warning=True)
-        elif row.get("blocker") or not any(p.get("free", 0) > 0 and not p.get("blocker") for p in row.get("pools", [])):
+        elif row.get("blocker") or not any(placement.number(p.get("free")) and p["free"] > 0 and not p.get("blocker")
+                                           for p in row.get("pools", [])):
             report.add(name, False, "Receiver responding with limited availability. See rally load --human.", warning=True)
         else:
             report.add(name, True, "Receiver responding with available provider capacity.")
+        if project and checkout(report, name, row):
+            confirmed = True
+        recovery_checks(report, name, row)
         pin, receiver = row.get("launcher_revision"), row.get("receiver_revision")
         if receiver and pin and receiver != pin:
             report.add(name + " release", False, "Receiver and launcher revisions differ. Check node.launcher "
                        "and the running service before upgrading.", warning=True)
         elif pin and pin != report.data["revision"]:
             report.add(name + " release", False, "Worker launcher differs from this CLI. Review rally load.", warning=True)
+    if project and not confirmed:
+        report.add("checkout", False, "No worker confirmed the requested checkout. Review the worker checks above.")
 
 
-def inspect(config_path, *, live=False):
+def inspect(config_path, *, live=False, project=None, repo=None):
     report = Report()
+    if ((project is not None and (not live or not isinstance(project, str) or len(project) > 96
+                                  or not orders.SLUG.fullmatch(project)))
+            or (repo is not None and (not project or not isinstance(repo, str) or not orders.NAME.fullmatch(repo)))):
+        report.add("checkout", False, "Use rally doctor --live --project SLUG with an optional --repo NAME.")
+        return report.data
     try:
         if not config_path.is_file():
             report.add("roster", False, "No roster found. Use rally init --help or try rally dashboard --demo.")
@@ -236,6 +327,16 @@ def inspect(config_path, *, live=False):
     receives = name in network.workers
     report.data.update(local=name, role="worker" if receives else "initiator-only")
     report.add("identity", True, f'{name} is configured as {report.data["role"]}.')
+    if config.get("recover_login", False) is not False:
+        try:
+            enabled = (config["recover_login"] is True and receives and private and platform.system() == "Linux"
+                       and meter.login_slots(config) > 0
+                       and config["login_cache"] == str(collector.location(config_path, active=True))
+                       and config_path.resolve() == config_path.absolute())
+        except (AttributeError, *mesh.ERRORS):
+            enabled = False
+        report.add("login recovery", enabled, "Receiver fallback enabled. A running collector takes priority."
+                   if enabled else "Use recover_login only with a private Linux active-login worker roster.")
     if receives:
         try:
             worker(report, config, config.get("node"), live=live)
@@ -245,7 +346,7 @@ def inspect(config_path, *, live=False):
         report.add("worker", False, "An initiator-only device cannot have a local receiver in node.")
     if live:
         try:
-            live_workers(report, network)
+            live_workers(report, network, project=project, repo=repo)
         except (AttributeError, *mesh.ERRORS):
             report.add("workers", False, "Could not read worker status. Check rally load --human.")
     return report.data

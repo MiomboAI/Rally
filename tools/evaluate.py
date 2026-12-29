@@ -180,10 +180,60 @@ def recovery(root):
                                         "duplicate_accepted", "stopped")}
 
 
+def private_plan(root):
+    """Exercise the actual order and receipt path. A failed edit cannot trigger its reviewer."""
+    from tools.dispatcher import mesh, peer, workflow
+    config, samples = deployment(root)
+    config.update(node=config["nodes"]["node-a"], members={"node-a": "local", "node-b": "sender"},
+                  workers=["node-a"])
+    with patch.object(peer.setup_cli, "version", return_value="local"):
+        worker = peer.Destination(config, "node-a", root, object())
+    network = mesh.Mesh(config)
+    network.name = "node-b"
+    network.call = lambda _, message: worker.accept(network.name, message)
+    plan = dict(version=1, source=network.name, project="sample", repo="sample", base_commit="2" * 40,
+                target="node-a", harness=samples["node-a"]["pool"]["harness"], model="sample",
+                fast=True, effort="high", steps=[
+                    dict(id="page", kind="coding", task="Private page assignment"),
+                    dict(id="data", kind="coding", task="Private data assignment"),
+                    dict(id="review", kind="review", task="Read both changes", after=["page", "data"])])
+    flow = "b" * 32
+    with patch.object(worker, "assess", return_value={}):
+        initial = workflow.dispatch(network, root, "start", flow, payload=plan)
+        again = workflow.dispatch(network, root, "start", flow, payload=plan)
+    require(initial == again and "Private" not in str(again), "unsafe order replay")
+    steps = again["steps"]
+    require([s["state"] for s in steps] == ["queued", "queued", "waiting"]
+            and steps[0]["task"] != steps[1]["task"], "incorrect dependency order")
+    store = Store(worker.db)
+    with closing(store.db):
+        store.cancel(steps[0]["task"])
+        final = workflow.dispatch(network, root, "advance", flow, plan_digest=again["digest"])
+        count = len(store.rows("SELECT id FROM task"))
+    require(count == 2 and final["steps"][-1]["state"] == "skipped", "review launched with missing input")
+    return dict(orders=count, replayed_once=True, incomplete_review_blocked=True)
+
+
+def quota_windows(root):
+    from tools.dispatcher import meter, resources
+    now = time.time()
+    readings = [dict(status="ok", pct_remaining=18, resets_at=now+300, window_minutes=300),
+                dict(status="ok", pct_remaining=81, resets_at=now+7200, window_minutes=10080)]
+    sample = meter._quota_summary(readings, now, now+90, now)
+    fresh = resources.public_quota(sample, now=now)
+    require((fresh["quota_pct"], fresh["weekly_pct"]) == (18, 81), "window labels swapped")
+    expired = resources.public_quota(sample, now=now+90)
+    require("weekly_pct" not in expired and "quota_pct" not in expired, "stale window exposed")
+    readings[0]["window_minutes"] = 10080
+    require("weekly_pct" not in meter._quota_summary(readings, now, now+90, now), "ambiguous weekly reading")
+    return dict(distinct_windows=True, expired_hidden=True, ambiguous_hidden=True)
+
+
 SCENARIOS = {
     "conformance": audit, "intake": intake, "admission": admission, "handoff": handoff,
     "cancellation": cancellation, "hygiene": hygiene, "registrations": registrations,
     "restart": recovery, "rollback": rollback_fixture.rehearse,
+    "private_plan": private_plan, "quota_windows": quota_windows,
 }
 
 

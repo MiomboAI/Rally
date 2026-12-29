@@ -156,6 +156,73 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def test_live_checkout_probe_does_not_publish_paths_or_create_work(self):
+        from tools.dispatcher import peer
+        self.init()
+        before = self.path.read_bytes()
+        project = self.home / "projects" / "sample"
+        config, samples = deployment(self.home)
+        roster = dict(mesh.registry(self.path), node=config["nodes"]["node-a"])
+        destination = peer.Destination(roster, "node-a", self.home, routes=object())
+        samples["node-a"]["pools"] = {"pool-a": samples["node-a"]["pool"]}
+        destination.report = dict(samples=samples)
+
+        def load(message):
+            self.assertEqual(message["project"], "")
+            body = message["body"]
+            self.assertEqual(body["action"], "load")
+            self.assertEqual(body["project"], "sample")
+            self.assertFalse(body.keys() - {"action", "project", "repo"})
+            with patch.object(Path, "home", return_value=self.home):
+                row = destination.accept("laptop-a", dict(message, target="node-a"))
+            self.assertEqual((row["queued"], row["active"]), (0, 0))
+            return {"node-a": row}
+
+        with patch.object(mesh.Mesh, "name", "laptop-a"), patch.object(mesh.Mesh, "gather", side_effect=load) as gather:
+            for options in (dict(project="sample"), dict(live=True, repo="sample"),
+                            dict(live=True, project="../private"), dict(live=True, project="sample", repo="..")):
+                self.assertFalse(doctor.inspect(self.path, **options)["ok"])
+            gather.assert_not_called()
+            args = dict(live=True, project="sample")
+            missing = doctor.inspect(self.path, **args)
+            self.assertFalse(missing["ok"])
+            self.assertIn("Canonical checkout missing", str(missing))
+            self.assertFalse(project.exists())
+            for clone in ("sample-a", "sample-b"):
+                (project / clone / ".git").mkdir(parents=True)
+            ambiguous = doctor.inspect(self.path, **args)
+            self.assertIn("--repo NAME", str(ambiguous))
+            found = doctor.inspect(self.path, repo="sample-a", **args)
+            self.assertTrue(found["ok"], found)
+            self.assertIn("Canonical checkout found", str(found))
+            self.assertEqual(gather.call_args.args[0]["body"]["repo"], "sample-a")
+            self.assertNotIn(str(project), str(missing) + str(ambiguous))
+            self.assertNotIn("sample-b", str(ambiguous))
+            self.assertFalse((project / "worktrees").exists())
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_live_recovery_guidance_is_redacted_and_includes_unreachable_workers(self):
+        self.options["worker"].append("node-b")
+        self.init()
+        now = time.time()
+        row = dict(machine="node-a", state="idle", slots=2, spare_mib=3000, pools=[
+            dict(free=1, quota_at=now, quota_until=now+30, quota_pct=6, quota_resets_at=now+60,
+                 weekly_pct=54, weekly_resets_at=now+3600, registration_warning="registration conflict /private"),
+            dict(free=0, capability_blocker="missing 1 declared registration")],
+            provider_blockers=dict(a="active login changed during collection, private",
+                                   b="active login observation stale or in the future", c="private"),
+            project_blocker="private", project_available=False)
+        with (patch.object(mesh.Mesh, "name", "laptop-a"),
+              patch.object(mesh.Mesh, "gather", return_value={"node-a": row})):
+            report = doctor.inspect(self.path, live=True, project="sample")
+        self.assertFalse(report["ok"])
+        for expected in ("Login changed", "rally collect", "Optional registration drift", "Required registration",
+                         "Weekly remaining 54%", "Lowest remaining 6%", "Checkout unconfirmed",
+                         "node-b", "No confirmed worker response"):
+            self.assertIn(expected, str(report))
+        self.assertNotIn("private", str(report))
+
+
     def test_malformed_roster_and_daemon_faults_are_actionable(self):
         self.daemon.side_effect = OSError("private")
         with self.assertRaisesRegex(ValueError, "Tailscale"):

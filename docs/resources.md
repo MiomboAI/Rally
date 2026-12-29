@@ -154,6 +154,13 @@ The worker also reports available telemetry for placement and diagnosis.
   of its freshness deadline and the first window reset. These times
   are Unix seconds. Missing or expired percentages are unknown. A
   zero reading or provider refusal blocks admission.
+* A single verified window marked `window_minutes: 10080` also supplies
+  `weekly_pct` and `weekly_resets_at`. The weekly value is unknown
+  when the duration is missing or ambiguous. `rally load --human`
+  shows both percentages with their reset times in UTC. For example,
+  a worker with 70% of its week left and 0% in a shorter window
+  waits for a fresh reading before taking more work. Workers may
+  share a login, so their percentages cannot be added together.
 * Measured pools can report `provider_slots` and a `worker_share`.
   With the [active login collector](collector.md), `provider_slots`
   stays null and the worker uses its own session limit. A valid

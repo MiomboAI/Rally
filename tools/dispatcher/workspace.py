@@ -49,6 +49,16 @@ def _git(cwd, *command):
                           check=True).stdout.strip()
 
 
+def base_matches(checkout, expected):
+    """The sender can require a specific checkout revision without changing the worker's clone."""
+    if not isinstance(expected, str) or not re.fullmatch("[0-9a-f]{40}", expected):
+        return False
+    try:
+        return _git(checkout, "rev-parse", "--verify", "HEAD^{commit}") == expected
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def _verify_clone(layout, path, checkout):
     physical = layout.worktree(path)
     common = _git(physical, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -83,5 +93,7 @@ def provision(args, *, fresh=False):
         # Reserve the name exclusively before asking Git to fill the empty directory.
         dest.mkdir(mode=0o700)
     if fresh or (not dest.exists() and not dest.is_symlink()):
-        _git(checkout, "worktree", "add", "-b", args["branch"], str(dest), "HEAD")
+        if "base_commit" in args and not base_matches(checkout, args["base_commit"]):
+            raise ValueError("project base changed")
+        _git(checkout, "worktree", "add", "-b", args["branch"], str(dest), args.get("base_commit", "HEAD"))
     _verify_clone(layout, path, checkout)

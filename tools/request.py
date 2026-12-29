@@ -112,6 +112,14 @@ Omit --human for JSON output.""")
     visibility.add_argument("--demo", action="store_true", help="simulate fleet activity and terminals locally without contacting peers")
     submit = sub.add_parser("submit", allow_abbrev=False, help="send a task or parallel group to a worker")
     orders.arguments(submit)
+    from dispatcher import workflow
+    workflow.arguments(sub.add_parser("workflow", allow_abbrev=False,
+                                      help="coordinate private coding tasks and dependent read-only reviews"))
+    inbox = sub.add_parser("wait-revision", allow_abbrev=False,
+                           help="wait inside a private coding checkout for optional owner feedback")
+    inbox.add_argument("run")
+    inbox.add_argument("--after", default="initial")
+    inbox.add_argument("--timeout", type=int, default=300)
     preview = sub.add_parser("preflight", allow_abbrev=False,
                              help="check an order without sending its brief, saving it or starting work")
     orders.arguments(preview, task_required=False)
@@ -146,6 +154,18 @@ Omit --human for JSON output.""")
     retrieve = sub.add_parser("result", allow_abbrev=False, help="retrieve a verified review from the originating peer",
                               description="Run on the machine and in the project context that submitted the task.")
     retrieve.add_argument("task", metavar="TASK_ID")
+    changes = sub.add_parser("changes", allow_abbrev=False,
+                             help="read one private coding result or outstanding agent question")
+    answer = sub.add_parser("answer", allow_abbrev=False,
+                            help="answer one question from a verified running coding attempt")
+    for command in (changes, answer):
+        command.add_argument("task", metavar="TASK_ID")
+        command.add_argument("--order", required=True, help="originating request ID")
+        command.add_argument("--target", required=True, help="confirmed worker")
+        command.add_argument("--generation", type=int, required=True, help="confirmed attempt number")
+    answer.add_argument("--question", required=True, help="current question ID")
+    answer.add_argument("--digest", required=True, help="current question digest")
+    answer.add_argument("--answer", required=True, help="reply as text, never interpreted as terminal input")
     retrieve.add_argument("--output", type=Path, metavar="NEW_FILE",
                           help="check the digest and write a new private file (default JSON with base64 content)")
     receipt = sub.add_parser("receipt", allow_abbrev=False, help="recover a local order or retry its pending delivery")
@@ -182,6 +202,10 @@ Omit --human for JSON output.""")
     if args["action"] in ("submit", "amend"):
         print("Request ID " + key, file=sys.stderr, flush=True)
     try:
+        if args["action"] == "wait-revision":
+            from dispatcher import feedback
+            print(json.dumps(feedback.wait(args["run"], args["after"], args["timeout"])))
+            return 0
         if args["action"] in ("init", "doctor", "version"):
             return setup_cli.run(config_path, **args)
         if args["action"] == "instructions":
@@ -207,7 +231,7 @@ Omit --human for JSON output.""")
             return 0
         if args["action"] == "serve":
             from dispatcher import peer
-            peer.serve(config, mesh.ROOT)
+            peer.serve(config, mesh.ROOT, config_path=config_path)
             return 0
         if packet is not None:
             if args["action"] == "preflight":
@@ -215,7 +239,9 @@ Omit --human for JSON output.""")
             else:
                 body["input_digest"] = packets.stage(Path.home(), key, packet)
         network = mesh.Mesh(config, wait)
-        if args["action"] == "receipt":
+        if args["action"] == "workflow":
+            result = workflow.cli(network, Path.home(), args)
+        elif args["action"] == "receipt":
             result = client.receipt(network, Path.home(), key, history=args["history"])
         else:
             result = client.send(network, Path.home(), key, body)

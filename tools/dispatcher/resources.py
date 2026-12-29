@@ -11,7 +11,7 @@ import time
 
 PERCENTAGES = ("cpu_pct", "cpu_pressure_pct", "memory_pressure_pct", "io_pressure_pct")
 MEMORY = ("total_mib", "swap_total_mib", "swap_used_mib")
-QUOTA = ("quota_pct", "quota_at", "quota_until", "quota_resets_at")
+QUOTA = ("quota_pct", "quota_at", "quota_until", "quota_resets_at", "weekly_pct", "weekly_resets_at")
 PROBE_ERRORS = (ValueError, IndexError, KeyError, OSError, OverflowError, subprocess.SubprocessError)
 
 
@@ -25,12 +25,22 @@ def public_sample(sample):
             if _value(sample.get(k)) and (k in MEMORY or sample[k] <= 100)}
 
 
+def expire_quota(values):
+    for name in ("quota_pct", "weekly_pct", "weekly_resets_at"):
+        values.pop(name, None)
+
+
 def public_quota(pool, *, now=None):
     values = {k: pool[k] for k in QUOTA if _value(pool.get(k))}
     now = time.time() if now is None else now
-    if (values.get("quota_pct", 0) > 100 or values.get("quota_at", math.inf) > now
-            or values.get("quota_until", 0) <= now or values.get("quota_resets_at", 0) <= now):
-        values.pop("quota_pct", None)
+    if (values.get("quota_pct", math.inf) > 100 or values.get("quota_at", math.inf) > now
+            or not now < values.get("quota_until", 0) <= values.get("quota_resets_at", 0)):
+        expire_quota(values)
+        return values
+    if (not values["quota_pct"] <= values.get("weekly_pct", -1) <= 100
+            or values.get("weekly_resets_at", 0) < values["quota_until"]):
+        values.pop("weekly_pct", None)
+        values.pop("weekly_resets_at", None)
     return values
 
 

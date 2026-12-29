@@ -1,14 +1,16 @@
 """Exercise the reference collector against a private, inert stdio fixture."""
 import contextlib
+import fcntl
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools.dispatcher import collector, doctor, meter, onboarding, orders
 from tests.test_onboarding import device
@@ -142,20 +144,158 @@ for line in sys.stdin:
             self.invoke()
         self.assertEqual(self.path.read_text(), "{}\n")
 
-    def activate(self):
+    def activate(self, *, recover_login=False):
         self.config_path = self.home / "parallel.json"
         with (patch.object(Path, "home", return_value=self.home),
               patch.object(onboarding, "version", return_value="a" * 40),
               patch.object(onboarding.mesh, "tailscale", return_value=dict(Self=device("node-a", "fixture-a")))):
-            options = dict(peer=[], worker=["node-a"], active_login=True, harness="codex", pool="pool-a", slots=6)
+            options = dict(peer=[], worker=["node-a"], active_login=True, harness="codex", pool="pool-a", slots=6,
+                           recover_login=recover_login)
             for conflict in (dict(dedicated=True), dict(meter=self.path), dict(harness="pi")):
                 with self.subTest(conflict=conflict), self.assertRaisesRegex(ValueError, "active-login"):
                     onboarding.initialize(self.config_path, **(options | conflict))
             result = onboarding.initialize(self.config_path, **options)
-            self.assertEqual(result["next"], "rally collect --watch")
+            self.assertEqual(result["next"], "rally collect" if recover_login else "rally collect --watch")
         self.config = json.loads(self.config_path.read_text())
+        self.assertIs(self.config.get("recover_login", False), recover_login)
         self.path = self.home / "parallel.json.login"
         self.assertEqual(self.config["login_cache"], str(self.path))
+
+    def test_mixed_account_observation_invalidates_previous_capacity_without_identity(self):
+        self.activate()
+        self.assertTrue(self.invoke()["ok"])
+        reader = Mock()
+        reader.call.side_effect = [{}, self.replies["account/read"], self.replies["account/rateLimits/read"],
+                                   self.replies["model/list"], {"account": dict(type="chatgpt", email="private-new")}]
+        with (patch.object(collector, "probe", side_effect=lambda _: collector.observe(reader)),
+              contextlib.redirect_stdout(StringIO()) as output):
+            self.assertEqual(collector.run(self.config, self.config_path, watch=False), 1)
+        self.assertEqual(reader.call.call_args_list[-1].args, ("account/read",))
+        self.assertEqual(reader.call.call_args_list[-1].kwargs, {"refreshToken": False})
+        self.assertNotIn("private", output.getvalue() + self.path.read_text())
+        row = json.loads(self.path.read_text())["pools"]["pool-a"]
+        self.assertEqual(row["windows"], [])
+        self.assertNotIn("model", row)
+        with self.assertRaisesRegex(meter.PoolUnavailable, "login changed"):
+            meter.configured(self.config, "pool-a", 90)
+        self.assertTrue(self.invoke()["ok"])
+        self.assertEqual(meter.configured(self.config, "pool-a", 90)["local_limit"], 6)
+
+    def test_weekly_requires_one_definite_duration_independent_of_the_limiting_window(self):
+        self.activate()
+        self.window.update(windowDurationMins=300, usedPercent=82)
+        secondary = dict(usedPercent=19, resetsAt=time.time()+900)
+        self.bucket["secondary"] = secondary
+
+        def read():
+            self.assertTrue(self.invoke()["ok"])
+            return meter.configured(self.config, "pool-a", 90, include_quota=True)
+
+        for duration in (None, 300, "10080", True, 10079):
+            secondary["windowDurationMins"] = duration
+            self.assertNotIn("weekly_pct", read())
+        secondary["windowDurationMins"] = 10080
+        self.window.update(windowDurationMins=10080)
+        self.assertNotIn("weekly_pct", read())
+        self.window.update(windowDurationMins=300)
+        row = read()
+        self.assertEqual((row["quota_pct"], row["weekly_pct"]), (18, 81))
+        self.assertEqual((row["quota_resets_at"], row["weekly_resets_at"]),
+                         (self.window["resetsAt"], secondary["resetsAt"]))
+        self.window.update(usedPercent=100)
+        self.assertFalse(self.invoke()["ok"])
+        with self.assertRaisesRegex(meter.PoolUnavailable, "exhausted") as exc:
+            meter.configured(self.config, "pool-a", 90, include_quota=True)
+        self.assertEqual((exc.exception.quota["quota_pct"], exc.exception.quota["weekly_pct"]), (0, 81))
+        report = doctor.Report()
+        doctor.providers(report, self.config, self.config["node"], {"codex"})
+        self.assertIn("Weekly remaining 81%", str(report.data))
+        self.assertIn("Lowest remaining 0%", str(report.data))
+
+    def test_recovery_renews_absent_stale_and_reset_windows_under_the_collector_lock(self):
+        self.activate(recover_login=True)
+        now = time.time()
+        row = dict(harness=collector.HARNESS, auth_state="signed_in", auth_verified=True, model="sample",
+                   model_verified=True, status="ok", windows=[dict(status="ok", pct_remaining=54, resets_at=now+500)])
+
+        def recover(offset):
+            with patch.object(collector.time, "time", return_value=now+offset):
+                return collector.run(self.config, self.config_path, watch=False, recovery=True)
+
+        with (patch.object(collector, "probe", return_value=row) as probe,
+              contextlib.redirect_stdout(StringIO()) as output):
+            self.assertEqual(recover(0), 0)
+            probe.assert_called_once_with(self.home)
+            self.assertEqual(recover(10), 0)
+            self.assertEqual(probe.call_count, 1)
+            with self.assertRaisesRegex(meter.PoolUnavailable, "stale"):
+                meter.configured(self.config, "pool-a", 90, now=now+100)
+            lock = os.open(self.home, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with self.assertRaisesRegex(ValueError, "Another collector"):
+                    recover(100)
+            finally:
+                os.close(lock)
+            self.assertEqual(probe.call_count, 1)
+            row["windows"][0]["resets_at"] = now+105
+            self.assertEqual(recover(100), 0)
+            self.assertEqual(meter.configured(self.config, "pool-a", 90, now=now+101)["at"], now+100)
+            row["windows"][0]["resets_at"] = now+300
+            self.assertEqual(recover(105), 0)
+            self.assertEqual(probe.call_count, 3)
+            probe.side_effect = OSError("private")
+            self.assertEqual(recover(140), 1)
+            with self.assertRaisesRegex(meter.PoolUnavailable, "not verified"):
+                meter.configured(self.config, "pool-a", 90, now=now+141)
+            self.assertNotIn("private", self.path.read_text())
+            self.assertEqual(output.getvalue(), "")
+
+    def test_recovery_never_assumes_permission_or_takes_over_foreign_files(self):
+        with self.assertRaisesRegex(ValueError, "--active-login"):
+            onboarding.initialize(self.home / "other", peer=[], worker=["node-a"], recover_login=True)
+        self.activate()
+        with patch.object(collector, "probe") as probe:
+            collector.recover(self.config, self.config_path)
+            self.config["recover_login"] = True
+            with patch("platform.system", return_value="Darwin"):
+                collector.recover(self.config, self.config_path)
+            # The receiver's in-memory copy cannot override a disabled or changed roster.
+            for change in (dict(recover_login=False), dict(login_pool="other"), dict(workers=[])):
+                self.config_path.write_text(json.dumps(self.config | change))
+                collector.run(self.config, self.config_path, watch=False, recovery=True)
+            self.config_path.write_text(json.dumps(self.config))
+            self.config_path.chmod(0o644)
+            collector.run(self.config, self.config_path, watch=False, recovery=True)
+            self.config_path.chmod(0o600)
+            self.assertFalse(self.path.exists())
+            self.path.write_text("{}\n")
+            self.path.chmod(0o600)
+            collector.run(self.config, self.config_path, watch=False, recovery=True)
+            self.assertEqual(self.path.read_text(), "{}\n")
+            probe.assert_not_called()
+
+    def test_receiver_fallback_is_opt_in_and_survives_a_busy_collector(self):
+        from tools.dispatcher import bundled_skill, peer
+        self.activate(recover_login=True)
+        with (patch.object(peer.os, "umask"), patch.object(peer.mesh, "Mesh") as network,
+              patch.object(peer, "Destination"), patch.object(peer, "LocalRoutes"),
+              patch.object(bundled_skill, "reconcile"), patch.object(peer.threading, "Thread") as start):
+            network.return_value.name = "node-a"
+            network.return_value.workers = {"node-a"}
+            for enabled in (False, True):
+                start.reset_mock()
+                config = self.config | {"recover_login": enabled}
+                peer.serve(config, self.home, config_path=self.config_path)
+                calls = [call.kwargs for call in start.call_args_list if call.kwargs["target"] is collector.recover]
+                expected = [dict(target=collector.recover, args=(config, self.config_path), daemon=True)]
+                self.assertEqual(calls, expected if enabled else [])
+        with (patch.object(collector, "run", side_effect=[ValueError("busy"), 0]) as attempt,
+              patch.object(collector.time, "sleep", side_effect=[None, KeyboardInterrupt])):
+            with self.assertRaises(KeyboardInterrupt):
+                collector.recover(self.config, self.config_path)
+            self.assertEqual(attempt.call_count, 2)
+            attempt.assert_called_with(self.config, self.config_path, watch=False, recovery=True)
 
     def test_active_login_updates_without_relabeling_pools_or_inventing_slots(self):
         self.activate()

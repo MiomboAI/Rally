@@ -15,7 +15,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     __package__ = "dispatcher"
 from . import checkpoint, currency, desktop, inventory, mailbox, observations, packets, permit, scope, scratch, sync_local
-from .workspace import provision
+from .workspace import base_matches, provision
 from .worktree_git import PrivateGit, location
 from .layout import Layout
 
@@ -132,6 +132,21 @@ def execute(op, args):
                     detail = str(exc) if type(exc) is ValueError else type(exc).__name__
                     return dict(verified=False, reason="ordered private Git state unavailable: " + detail)
                 result["scope"] = "worktree"
+                if args.get("capture_changes"):
+                    if "continuation_head" in args:
+                        from .change_set import Inspector
+                        view = Inspector(root, physical, args["branch"], args.get("base_commit"))
+                        view.verify_continuation(args["continuation_head"], args["continuation_dirty"])
+                        result["continuation_head"] = args["continuation_head"]
+                    if "base_commit" in args:
+                        binding = json.loads((root / "binding.json").read_text())
+                        if binding["base"] != args["base_commit"]:
+                            return dict(verified=False, reason="ordered project base changed")
+                    result["capture_changes"] = True
+            if "base_commit" in args:
+                if native or not base_matches(Path(args["workspace"]), args["base_commit"]):
+                    return dict(verified=False, reason="ordered project base changed")
+                result["base_commit"] = args["base_commit"]
             if "settings" in args:
                 result["settings"] = args["settings"]
             return result

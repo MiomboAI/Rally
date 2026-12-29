@@ -4,9 +4,10 @@ from __future__ import annotations
 from collections import deque
 import math
 
+from .resources import QUOTA, public_quota
+
 METRICS = ("cpu_pct", "total_mib", "swap_total_mib", "swap_used_mib",
            "cpu_pressure_pct", "memory_pressure_pct", "io_pressure_pct")
-QUOTA = ("quota_pct", "quota_resets_at", "quota_at", "quota_until")
 HISTORY = ("load", "cpu_pct", "available_mib", "swap_used_mib", "occupied")
 MAX_SAMPLES = 120
 MAX_AGE = 3600
@@ -21,6 +22,12 @@ def numbers(row, names):
         if type(value) in (int, float) and 0 <= value <= maximum and math.isfinite(value):
             result[key] = value
     return result
+
+
+def quota(row):
+    """Keep internally consistent evidence as of its reading, including dated history."""
+    values = numbers(row, QUOTA)
+    return public_quota(values, now=values.get("quota_at", 0))
 
 
 class History:

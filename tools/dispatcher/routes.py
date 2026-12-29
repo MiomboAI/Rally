@@ -236,6 +236,15 @@ class Routes:
             checks.update(settings=settings(job), version=sample["harness_versions"][job["harness"]])
             if job["scope"] == "worktree":
                 checks["scope"] = "worktree"
+            if job.get("capture_changes"):
+                if node["os"] != "Linux":
+                    raise Unavailable("work kind unavailable: private change capture")
+                checks["capture_changes"] = True
+                if job.get("continuation_head"):
+                    checks["continuation_head"] = job["continuation_head"]
+                    checks["continuation_dirty"] = job["continuation_dirty"]
+            if job.get("base_commit"):
+                checks["base_commit"] = job["base_commit"]
             if not job.get("worktree"):
                 checks.update(order_id=job["order_id"], repo=job.get("repo"))
         verified = self.request(name, "verify-workspace", dict(
@@ -258,6 +267,12 @@ class Routes:
             raise Unavailable("worker did not verify private worktree Git state")
         if checks and verified.get("settings") != checks["settings"]:
             raise ValueError("worker did not verify ordered settings")
+        if job.get("base_commit") and verified.get("base_commit") != job["base_commit"]:
+            raise Unavailable("worker did not verify the project base")
+        if verified.get("continuation_head") != job.get("continuation_head"):
+            raise Unavailable("worker did not verify the original change")
+        if job.get("capture_changes") and verified.get("capture_changes") is not True:
+            raise Unavailable("worker did not verify change capture support")
         if job.get("input_digest"):
             self.input(job, attempt)
         expires = min(now + 90, sample["at"] + node["ttl"], pool["at"] + node["ttl"], pool["until"])

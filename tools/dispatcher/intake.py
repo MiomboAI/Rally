@@ -29,6 +29,9 @@ def enqueue(store, config, order, *, source=None, confined="", key=None, check=N
         why = why or dict(fallback="checking requested target or selecting an eligible worker")
     if key:
         job["request_origin"].update(request=key, confined=confined)
+    if job.get("worktree") or job.get("capture_changes"):
+        from . import coding
+        coding.bind(store, job, config.get("node", {}))
     count = job.get("agents", 1)
     ids = transfer["ids"] if transfer else [job["order_id"]] + [uuid.uuid4().hex for _ in range(count - 1)]
     for index, identity in enumerate(ids, 1):
@@ -45,6 +48,8 @@ def receipt(store, task):
     ids = [r["id"] for r in store.rows(
         "SELECT id FROM task WHERE json_extract(job,'$.group')=? ORDER BY rowid", task)]
     details = {}
+    if job.get("capture_changes"):
+        details["capture_changes"] = True
     if job.get("automatic") and job.get("resolved") and not job.get("worktree"):
         details["movable"] = True
         if job.get("provider"):
@@ -98,6 +103,8 @@ def view(store, *, task=None, before=None, include_finished=False):
         job = json.loads(row["job"])
         origin = job.get("request_origin", {})
         progress = public_progress(json.loads(row["why"]), row["state"])
+        if job.get("capture_changes"):
+            progress["capture_changes"] = True
         draining = bool(row["draining"] or (row["state"] == "cancelled" and row["generation"]
                                            and row["finished"] is None))
         phase = row["state"]

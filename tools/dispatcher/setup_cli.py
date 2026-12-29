@@ -49,10 +49,14 @@ def arguments(sub):
                           help="dedicated Codex account on this worker only, one local task at a time")
     evidence.add_argument("--active-login", action="store_true",
                           help="follow the current Codex login and use this worker's resource limits")
+    worker.add_argument("--recover-login", action="store_true",
+                        help="let the Linux receiver refresh --active-login readings when no collector is running")
     worker.add_argument("--slots", type=int, help="maximum simultaneous tasks (default CPU count)")
     worker.add_argument("--max-mib", type=int, help="per-task admission ceiling in MiB")
     doc = sub.add_parser("doctor", allow_abbrev=False, help="check local setup without launching work")
     doc.add_argument("--live", action="store_true", help="also query worker reachability and reported readiness")
+    doc.add_argument("--project", help="with --live, check the project checkout on each worker")
+    doc.add_argument("--repo", help="with --project, select the canonical checkout by name")
     collect = sub.add_parser("collect", allow_abbrev=False, help="refresh local account and quota observations")
     collect.add_argument("--watch", action="store_true", help="repeat every 30 seconds until interrupted")
 

@@ -33,7 +33,7 @@ def resolve(config, settings, now):
 
 
 def hint(key, project, order):
-    fields = ("project", "repo", "kind", "requires", "heavy", "mib")
+    fields = ("project", "repo", "kind", "requires", "heavy", "mib", "capture_changes", "base_commit")
     query = {k: order[k] for k in fields if k in order}
     if order.get("worktree"):
         query.update(worktree=order["worktree"], branch=order["branch"])
@@ -87,6 +87,9 @@ def assess(load, order, floor_mib=0):
             continue
         matching = [p for n, p in choices if n == name and (p["harness"], p["model"]) == (harness, model)]
         reasons, waits = [], []
+        if (order.get("capture_changes") or order.get("base_commit")) and (
+                row.get("coding_version") != 1 or row.get("os") != "Linux"):
+            reasons.append("work kind unavailable: private change capture")
         if not row.get("project_available", True):
             reasons.append(row.get("project_blocker") or "project checkout unavailable")
         if row.get("os") == "Darwin" and (order.get("input_digest") or order.get("resume_id")

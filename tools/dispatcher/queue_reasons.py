@@ -15,7 +15,7 @@ _PREFIXES = {
     "workspace_busy": ("workspace reserved",),
     "project_ambiguous": ("multiple canonical clones",),
     "project_missing": ("canonical clone missing", "project unknown outside a project context"),
-    "project_unavailable": ("project checkout unavailable", "worker project root unknown",
+    "project_unavailable": ("project checkout unavailable", "worker project root unknown", "project base changed",
                             "wrong branch", "workspace linked", "prepared workspace does not match"),
     "model": ("pool cannot serve ordered model", "provider model mismatch", "no harness attests the requested model"),
     "capability": ("missing capabilities ", "capability unknown or unavailable", "harness stale:",
