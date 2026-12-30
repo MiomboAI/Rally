@@ -6,6 +6,12 @@ Ordinary local work stays independent of Rally.
 Keep the Mac initiator-only until its local worker is ready. Updating
 the code never enrolls a login, creates an account or starts a job.
 
+Rally runs local Tailscale identity checks one at a time in each macOS
+process. Network connections to verified peers can still run in parallel.
+If the local checks time out, Rally reports the affected peers as
+unreachable. Retry a preview freely. For a submitted order, recover its
+[original receipt](requests.md) before considering another submission.
+
 ## Choose the authorized login
 
 To reuse a standard harness login, set the local node's `native` field

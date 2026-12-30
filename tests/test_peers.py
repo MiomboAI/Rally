@@ -23,6 +23,63 @@ def key():
 
 
 class PeerIdentity(unittest.TestCase):
+    def test_mac_serializes_local_lookups_but_connects_in_parallel(self):
+        names = ["sender", "node-a", "node-b", "node-c"]
+        hosts = {n: {"ID": key(), "TailscaleIPs": [".".join(["100", "64", "0", str(i)])]}
+                 for i, n in enumerate(names, 1)}
+        members = {n: h["ID"] for n, h in hosts.items()}
+        ip_ids = {h["TailscaleIPs"][0]: h["ID"] for h in hosts.values()}
+        network = mesh.Mesh(dict(members=members, workers=names[1:]))
+        calls = []
+        together = threading.Barrier(3, timeout=3)
+
+        def lookup(*args):
+            self.assertTrue(mesh._MAC_LOOKUP.locked())
+            calls.append(args)
+            if args[0] == "status":
+                return dict(Self=hosts["sender"], Peer=hosts)
+            return dict(Node=dict(StableID=ip_ids[args[-1]]))
+
+        def connect(ip):
+            together.wait()
+            return ip
+
+        with patch.object(mesh, "sys", SimpleNamespace(platform="darwin")), \
+                patch.object(mesh, "tailscale", side_effect=lookup), \
+                patch.object(network, "connect", side_effect=connect) as opening:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                self.assertEqual(list(pool.map(network.open_peer, names[1:])),
+                                 [hosts[n]["TailscaleIPs"][0] for n in names[1:]])
+            self.assertEqual(calls.count(("status", "--json")), 1)
+            self.assertCountEqual([c[-1] for c in calls if c[0] == "whois"], list(ip_ids))
+            # A successful earlier lookup cannot authorize a changed address.
+            ip_ids[hosts["node-a"]["TailscaleIPs"][0]] = members["node-b"]
+            with self.assertRaisesRegex(ValueError, "address changed"):
+                network.open_peer("node-a")
+            self.assertEqual(opening.call_count, 3)
+        self.assertFalse(mesh._MAC_LOOKUP.locked())
+
+    def test_busy_mac_lookup_does_not_connect_or_reuse_a_stale_identity(self):
+        network = mesh.Mesh(dict(members={"node-a": key()}))
+        with patch.object(mesh, "sys", SimpleNamespace(platform="darwin")), \
+                patch.object(mesh, "_MAC_LOOKUP") as slot, patch.object(network, "connect") as connect:
+            slot.acquire.return_value = False
+            row = network.query("node-a", {"body": {"action": "load"}})
+            self.assertTrue(row["unreachable"])
+            self.assertIn("identity check busy", row["reason"])
+            slot.acquire.assert_called_once_with(timeout=8)
+            slot.release.assert_not_called()
+            connect.assert_not_called()
+
+    def test_cold_cli_budget_only_for_mac_identity_commands(self):
+        for system, op, seconds in (("darwin", "status", 20), ("darwin", "whois", 20),
+                                    ("darwin", "serve", 5), ("linux", "status", 5)):
+            with self.subTest(system=system, op=op), patch.object(mesh, "sys", SimpleNamespace(platform=system)), \
+                    patch.object(mesh.subprocess, "run", return_value=SimpleNamespace(stdout="{}")) as run:
+                self.assertEqual(mesh.tailscale(op, "--json"), {})
+                self.assertEqual(run.call_args.kwargs["timeout"], seconds)
+                self.assertTrue(run.call_args.kwargs["check"])
+
     def test_stable_id_with_and_without_self_only_authorization_field(self):
         roster = {"laptop-a": "fixture"}
         node = dict(StableID="fixture")
