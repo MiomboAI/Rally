@@ -22,8 +22,10 @@ def installed():
     if (len(parts) != 5 or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}@[a-z0-9.]+", parts[0])
             or parts[1:] != ("claude.app", "Contents", "MacOS", BINARY)):
         raise ValueError("unrecognized native application layout")
+    # A cold bundle check on a busy desktop can take longer than ten seconds.
+    # Keep the check mandatory and leave time for the rest of the worker probe.
     subprocess.run(["/usr/bin/codesign", "--verify", "--strict", "-R" + REQUIREMENT, str(target)],
-                   check=True, timeout=10, capture_output=True)
+                   check=True, timeout=30, capture_output=True)
     return target
 
 

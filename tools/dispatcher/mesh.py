@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from functools import cached_property
 import ipaddress
 import json
@@ -10,6 +11,8 @@ import socket
 import socketserver
 import sqlite3
 import subprocess
+import sys
+import threading
 
 from . import mailbox, packets
 
@@ -20,11 +23,28 @@ MISSING_CLI = ("The tailscale command is missing from PATH. On macOS enable the 
 HISTORY_PAGES = 5  # per worker, per explicit history request
 LIMIT = packets.WIRE_LIMIT + 2 * mailbox.MAX_REQUEST
 ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error, OverflowError, subprocess.SubprocessError)
+_MAC_LOOKUP = threading.Lock()
+
+
+@contextmanager
+def _identity_slot():
+    """The macOS app handles CLI launches poorly in bursts. Never queue socket I/O here."""
+    if sys.platform != "darwin":
+        yield
+        return
+    if not _MAC_LOOKUP.acquire(timeout=8):
+        raise TimeoutError("local Tailscale identity check busy")
+    try:
+        yield
+    finally:
+        _MAC_LOOKUP.release()
 
 
 def tailscale(*args):
+    # A cold app launch, especially under launchd, can exceed five seconds.
+    timeout = 20 if sys.platform == "darwin" and args and args[0] in ("status", "whois") else 5
     return json.loads(subprocess.run(["tailscale", *args], check=True, capture_output=True,
-                                     text=True, timeout=5).stdout)
+                                     text=True, timeout=timeout).stdout)
 
 
 def registry(path):
@@ -117,7 +137,8 @@ class Handler(socketserver.StreamRequestHandler):
 
     def handle(self):
         try:
-            source = identity(self.client_address[0], self.server.members)
+            with _identity_slot():
+                source = identity(self.client_address[0], self.server.members)
             request = read(self.rfile)
             if request.get("stream") == "terminal-v1" and self.server.accept_stream:
                 self.connection.settimeout(5)
@@ -183,18 +204,21 @@ class Mesh:
             raise ValueError("target is not a registered fleet machine")
         if name not in self.workers:
             raise ValueError(f"{name} is initiator-only and cannot receive work")
-        if self.name not in self.members:
-            raise ValueError("origin not enrolled")
-        pinned = self.config.get("addresses", {})
-        if name in pinned:
-            ip = pinned[name]
-        else:
-            device = self.members[name]
-            if device not in self.addresses:
-                raise ValueError("machine absent from local mesh map")
-            ip = address(self.addresses[device])
-            if identity(ip, self.members) != name:
-                raise ValueError("mesh address changed")
+        # Include the first read of cached properties. Concurrent first readers
+        # can otherwise start one status process per worker on Python 3.12+.
+        with _identity_slot():
+            if self.name not in self.members:
+                raise ValueError("origin not enrolled")
+            pinned = self.config.get("addresses", {})
+            if name in pinned:
+                ip = pinned[name]
+            else:
+                device = self.members[name]
+                if device not in self.addresses:
+                    raise ValueError("machine absent from local mesh map")
+                ip = address(self.addresses[device])
+                if identity(ip, self.members) != name:
+                    raise ValueError("mesh address changed")
         return self.connect(ip)
 
     def call(self, name, message):

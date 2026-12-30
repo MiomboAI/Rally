@@ -36,6 +36,10 @@ class NativeBundle(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     native_app.configure(str(binary), env, "test")
                 self.assertEqual(verify.call_args.args[0][-1], str(binary))
+                self.assertEqual(verify.call_args.kwargs["timeout"], 30)
+                verify.side_effect = subprocess.TimeoutExpired("signature", 30)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    native_app.installed()
                 verify.side_effect = subprocess.CalledProcessError(1, "signature")
                 with self.assertRaises(subprocess.CalledProcessError):
                     darwin.executable(cli.name)
