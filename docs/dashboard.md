@@ -170,14 +170,17 @@ Open **Machines** and select that worker.
   Compare it with the task budget and any per-task limit.
 - Each subscription shows the percentage left in its most constrained
   window, when that window resets and when the reading expires.
-  **Weekly remaining** and **Weekly reset** appear when the provider
-  identifies a single seven-day window. **Lowest remaining** can be
-  zero even with weekly quota left. All windows must allow work. Times
+  **5-hour remaining** and **Weekly remaining** show the separate
+  allowances when the provider identifies those windows. **Lowest
+  remaining** can be zero even with weekly quota left. All windows
+  must allow work. An unused window can have no reset time yet. Times
   use the browser’s time zone. **Stale** marks expired readings. A dash
   or **Unreported** means the worker did not supply a current value.
   Local slot limits describe host capacity. Provider slots appear only
   when the worker reports a provider limit. A registration advisory
-  alone does not block a task.
+  alone does not block a task. An **Other Pi pool** warning refers to
+  a different provider on that machine. Check the requested model's
+  own availability in its subscription details.
 
 **Resource history** uses fresh worker probes from active dashboard
 refreshes. The dashboard server keeps the latest 120 distinct samples

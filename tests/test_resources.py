@@ -74,6 +74,26 @@ class ResourceReadings(unittest.TestCase):
         for text in (render(115), render(stale_at=100), render(unreachable=True), render(state="unknown")):
             self.assertNotIn("%", text)
 
+    def test_duration_labels_require_one_explicit_window_and_expire_together(self):
+        short = dict(status="ok", window_minutes=300, pct_remaining=85, resets_at=1200)
+        week = dict(status="ok", window_minutes=10080, pct_remaining=12, resets_at=5200)
+        summary = meter._quota_summary([short, week], 100, 160, 105)
+        self.assertEqual((summary["quota_pct"], summary["weekly_pct"], summary["five_hour_pct"]), (12, 12, 85))
+        self.assertEqual(summary["five_hour_resets_at"], 1200)
+        self.assertNotIn("five_hour_pct", meter._quota_summary([short, short, week], 100, 160, 105))
+        self.assertNotIn("five_hour_pct", meter._quota_summary([dict(short, window_minutes=300.0)], 100, 160, 105))
+        for change in (dict(five_hour_pct=True), dict(five_hour_pct=5), dict(five_hour_resets_at=130)):
+            projected = resources.public_quota(summary | change, now=105)
+            self.assertNotIn("five_hour_pct", projected)
+            self.assertEqual(projected["weekly_pct"], 12)
+        expired = resources.public_quota(summary, now=160)
+        self.assertFalse({"five_hour_pct", "weekly_pct", "five_hour_resets_at"} & expired.keys())
+        with patch.object(resources.time, "time", return_value=105):
+            machine = dict(state="idle", slots=1, pools=[dict(summary, harness="pi")])
+            text = cli_views.render("load", dict(machines={"node-a": machine}))
+        for token in ("5H LEFT", "5H RESET UTC", "85%", "WEEKLY LEFT", "12%"):
+            self.assertIn(token, text)
+
     def test_preferences_use_host_and_order_size_and_only_live_unblocked_quota(self):
         row = dict(cpu_pct=50, occupied=1, slots=2, load=2, max_load=4, spare_mib=4096)
         pool = dict(quota_pct=90, quota_at=100, quota_until=120, quota_resets_at=130, free=1)

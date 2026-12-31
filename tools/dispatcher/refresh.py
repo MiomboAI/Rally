@@ -124,7 +124,7 @@ class DemandRefresh:
             return row, None
         except meter.PoolUnavailable as exc:
             denied = dict(id=pool, declared_for=self.harness, harness=self.harness, reason=exc.reason, **exc.quota)
-            for key in ("model", "provider", "until"):
+            for key in ("model", "provider", "until", "local_limit"):
                 if getattr(exc, key):
                     denied[key] = getattr(exc, key)
             return None, denied

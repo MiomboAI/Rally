@@ -99,15 +99,19 @@ def configured(config, ttl, now, *, include_quota):
         # any timed window. No timer means only the observation TTL applies.
         summary = (meter._quota_summary(timed, at, at + ttl, now) if timed else
                    dict(quota_pct=100, quota_idle=True, quota_at=at, quota_until=at + ttl))
-        if any(w["window_minutes"] == 10080 and w.get("idle") is True for w in windows):
-            summary.update(weekly_pct=100, weekly_idle=True)
+        for window in windows:
+            if window.get("idle") is True:
+                label = "five_hour" if window["window_minutes"] == 300 else "weekly"
+                summary[label + "_pct"] = 100
+                summary[label + "_idle"] = True
         exhausted = summary["quota_pct"] == 0
-        if row.get("status") != ("exhausted" if exhausted else "ok") or "weekly_pct" not in summary:
+        if (row.get("status") != ("exhausted" if exhausted else "ok")
+                or not {"five_hour_pct", "weekly_pct"} <= summary.keys()):
             deny(UNKNOWN)
         until = summary["quota_until"]
         identity.update(model=MODEL)
         if exhausted:
-            raise meter.PoolUnavailable("pool exhausted", pool, identity,
+            raise meter.PoolUnavailable("pool exhausted", pool, identity, local_limit=limit,
                                         quota=summary if include_quota else {})
         return dict(id=pool, at=at, until=until, verified=True, free=limit, local_limit=limit,
                     provider_slots=None, **identity, **(summary if include_quota else {}))

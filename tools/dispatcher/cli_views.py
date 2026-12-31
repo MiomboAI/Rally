@@ -116,9 +116,11 @@ def _load(reply):
                 continue
             quota = public_quota(pool)
             if "quota_pct" in quota:
+                short = f"{quota['five_hour_pct']:g}%" if "five_hour_pct" in quota else None
                 weekly = f"{quota['weekly_pct']:g}%" if "weekly_pct" in quota else None
                 quotas.append((name, pool.get("harness"), f"{quota['quota_pct']:g}%",
-                               _reset(quota.get("quota_resets_at")), weekly, _reset(quota.get("weekly_resets_at"))))
+                               _reset(quota.get("quota_resets_at")), short, _reset(quota.get("five_hour_resets_at")),
+                               weekly, _reset(quota.get("weekly_resets_at"))))
     headers = ("MACHINE", "STATE", "USED/TOTAL", "RESERVED", "DRAINING", "QUEUED", "SPARE MiB", "BLOCKER")
     lines = _table(headers, rows) + list(dict.fromkeys(warnings))
     if pressure:
@@ -126,7 +128,12 @@ def _load(reply):
         lines.extend(_table(("MACHINE", "LOAD/LIMIT", "CURRENT", "PROPOSED", "CPU STALL %", "RAM STALL %"), pressure))
     if quotas:
         lines.append("")
-        lines.extend(_table(("MACHINE", "HARNESS", "LOWEST LEFT", "RESET UTC", "WEEKLY LEFT", "WEEKLY RESET UTC"), quotas))
+        headers = ("MACHINE", "HARNESS", "LOWEST LEFT", "RESET UTC", "5H LEFT", "5H RESET UTC",
+                   "WEEKLY LEFT", "WEEKLY RESET UTC")
+        if not any(row[4] for row in quotas):
+            headers = headers[:4] + headers[6:]
+            quotas = [row[:4] + row[6:] for row in quotas]
+        lines.extend(_table(headers, quotas))
     return lines
 
 

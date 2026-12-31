@@ -11,7 +11,8 @@ import time
 
 PERCENTAGES = ("cpu_pct", "cpu_pressure_pct", "memory_pressure_pct", "io_pressure_pct")
 MEMORY = ("total_mib", "swap_total_mib", "swap_used_mib")
-QUOTA = ("quota_pct", "quota_at", "quota_until", "quota_resets_at", "weekly_pct", "weekly_resets_at")
+QUOTA = ("quota_pct", "quota_at", "quota_until", "quota_resets_at",
+         "five_hour_pct", "five_hour_resets_at", "weekly_pct", "weekly_resets_at")
 PROBE_ERRORS = (ValueError, IndexError, KeyError, OSError, OverflowError, subprocess.SubprocessError)
 
 
@@ -47,7 +48,8 @@ def public_sample(sample):
 
 
 def expire_quota(values):
-    for name in ("quota_pct", "weekly_pct", "weekly_resets_at", "quota_idle", "weekly_idle"):
+    for name in ("quota_pct", "quota_idle", "five_hour_pct", "five_hour_resets_at", "five_hour_idle",
+                 "weekly_pct", "weekly_resets_at", "weekly_idle"):
         values.pop(name, None)
 
 
@@ -70,10 +72,10 @@ def public_quota(pool, *, now=None):
             or not now < until or not valid_window("quota")):
         expire_quota(values)
         return values
-    if (not values["quota_pct"] <= values.get("weekly_pct", -1) <= 100
-            or not valid_window("weekly")):
-        values.pop("weekly_pct", None)
-        values.pop("weekly_resets_at", None)
+    for kind in ("five_hour", "weekly"):
+        if not values["quota_pct"] <= values.get(kind + "_pct", -1) <= 100 or not valid_window(kind):
+            values.pop(kind + "_pct", None)
+            values.pop(kind + "_resets_at", None)
     return values
 
 

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import uuid
 
-from . import cli_views, inventory_discovery, mailbox, mesh, provider_wait, setup_cli, verify_local
+from . import cli_views, glm, inventory_discovery, mailbox, mesh, provider_wait, setup_cli, verify_local
 
 
 def arguments(sub):
@@ -84,7 +84,10 @@ def _worker(reply, expected, bundled):
                                  current=item["current"] is True, matches=item["matches"] is True))
     for item in evidence["meters"]:
         state = _field(item["state"], ("measured", "exhausted", *provider_wait.CAUSES))
-        meters.append(dict(harness=inventory_discovery.display_name(item["harness"]), state=state))
+        reading = dict(harness=inventory_discovery.display_name(item["harness"]), state=state)
+        if reading["harness"] == glm.HARNESS and item.get("collector") == "glm":
+            reading["collector"] = "glm"
+        meters.append(reading)
     ok = (aligned and match and evidence["complete"] is True and probe == "fresh"
           and all(r["ok"] for r in links) and all(r["current"] and r["matches"] for r in declarations)
           and bool(meters) and all(r["state"] in ("measured", "exhausted") for r in meters))
@@ -124,11 +127,21 @@ def inspect(network, home, *, target=None, revision=None):
                 unchecked=unchecked, ready=all(r["state"] in ("verified", "sender-verified") for r in rows.values()))
 
 
+def _meter_labels(meters):
+    """Distinguish a known collector from a sibling without revealing a roster key."""
+    has_glm = any(m.get("collector") == "glm" and m["harness"] == glm.HARNESS for m in meters)
+    for item in meters:
+        label = item["harness"]
+        if has_glm and label == glm.HARNESS:
+            label = f"{label} ({glm.MODEL})" if item.get("collector") == "glm" else f"other {label} pool"
+        yield f"{label} {item['state']}"
+
+
 def render(result):
     rows, details = [], []
     for name, row in result["machines"].items():
         versions = [(row.get(k) or "")[:9] or "-" for k in ("cli", "receiver", "launcher")]
-        meters = ", ".join(m["harness"] + " " + m["state"] for m in row.get("meters", []))
+        meters = ", ".join(_meter_labels(row.get("meters", [])))
         rows.append((name, row["state"], *versions, row.get("probe"), meters))
         if row.get("bundle_ok") is False:
             details.append(f"{name}  Bundled skill could not be verified against this CLI.")

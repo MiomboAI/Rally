@@ -177,6 +177,8 @@ class GLMWorker(unittest.TestCase):
                 self.read()
             result = caught.exception
             self.assertEqual(result.reason, "pool exhausted")
+            self.assertEqual(result.local_limit, 1)
+            self.assertEqual(result.quota["five_hour_pct"], 100 - short)
             self.assertEqual((result.provider, result.model), (glm.PROVIDER, glm.MODEL))
             self.assertEqual((result.quota["quota_pct"], result.quota["weekly_pct"]), (0, 100 - week))
             self.assertEqual(next(verify_local._meters(self.cfg, time.time()))["state"], "exhausted")
@@ -193,6 +195,9 @@ class GLMWorker(unittest.TestCase):
         self.write(row)
         verified = self.read()
         self.assertEqual(verified["quota_pct"], 14)
+        self.assertEqual(verified["five_hour_pct"], 100)
+        self.assertTrue(dashboard_resources.quota(verified)["five_hour_idle"])
+        self.assertNotIn("five_hour_resets_at", resources.public_quota(verified))
         self.assertEqual(verified["quota_resets_at"], verified["weekly_resets_at"])
         self.assertEqual(verified["until"], verified["at"]+90)
         with self.assertRaisesRegex(meter.PoolUnavailable, "stale"):
@@ -415,6 +420,23 @@ class DirectPeer(unittest.TestCase):
         self.assertEqual(preview["workers"]["node-a"]["provider_wait"], result["provider_wait"])
         self.assertNotIn("login_stamp", json.dumps([result, preview]))
         self.probe.assert_called_once()
+
+    def test_matching_exhaustion_outweighs_an_unknown_sibling_on_direct_intake(self):
+        sample = self.sample_at("node-a")
+        sample["unavailable_pools"] = [dict(id="pool-c", declared_for="pi-other",
+                                             reason="pool absent from meter evidence (capped or removed)")]
+        worker = self.workers["node-a"]
+        worker.config["node"]["pools"]["pi-other"] = "pool-c"
+        worker.glm_refresh.path.write_text(json.dumps(worker.config))
+        self.probe.return_value = observation(10, 100)
+        result = self.send(self.pi)
+        self.assertEqual(result["provider_wait"]["cause"], "weekly_quota")
+        reading = worker.glm_refresh.snapshot(worker.report, "node-a")
+        from tools.dispatcher import peer
+        report = peer.snapshot(self.store("node-a"), "node-a", reading, worker.config["node"])
+        pool, = [p for p in report["pools"] if p["harness"] == "pi"]
+        self.assertEqual((pool["free"], pool["local_limit"], pool["provider_slots"]), (0, 1, None))
+        self.assertEqual((pool["five_hour_pct"], pool["weekly_pct"]), (90, 0))
 
     def test_placement_hints_skip_unrelated_work_and_never_send_task_text(self):
         def hint(order):

@@ -63,6 +63,8 @@ def quota_detail(pool):
     if "quota_pct" not in quota:
         return ""
     detail = f" Lowest remaining {quota['quota_pct']:g}%."
+    if "five_hour_pct" in quota:
+        detail += f" Five-hour remaining {quota['five_hour_pct']:g}%."
     if "weekly_pct" in quota:
         detail += f" Weekly remaining {quota['weekly_pct']:g}%."
     return detail

@@ -167,7 +167,7 @@ class Routes:
                         # A capped, exhausted, removed or signed-out pool is unavailable.
                         # Record which orders it blocks; never an error.
                         entry = dict(id=pool_id, reason=exc.reason, **exc.quota)
-                        for field in ("harness", "model", "provider", "until"):
+                        for field in ("harness", "model", "provider", "until", "local_limit"):
                             if getattr(exc, field):
                                 entry[field] = getattr(exc, field)
                         if declared_for:

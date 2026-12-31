@@ -41,11 +41,12 @@ class PoolUnavailable(ValueError):
     placement can tell which orders the unavailability actually blocks.
     """
 
-    def __init__(self, reason, pool, provider=None, *, until=None, quota=None):
+    def __init__(self, reason, pool, provider=None, *, until=None, quota=None, local_limit=None):
         super().__init__(reason)
         self.reason = reason
         self.pool = pool
         self.until = until
+        self.local_limit = local_limit
         self.quota = quota or {}
         provider = provider if isinstance(provider, dict) else {}
         for field in ("harness", "model", "provider"):
@@ -177,10 +178,10 @@ def configured(config, pool, ttl, now=None, *, include_quota=False):
 
 
 def _quota_summary(windows, observed, deadline, now):
-    """Expose the tightest window and an explicitly measured week, never raw labels."""
+    """Expose the tightest window and unambiguous durations, never raw labels."""
     if not windows or not isinstance(windows, list):
         return {}
-    checked, weekly = [], []
+    checked, timed = [], {300: [], 10080: []}
     for window in windows:
         if not isinstance(window, dict) or window.get("status") not in ("ok", "capped", "exhausted"):
             return {}
@@ -192,15 +193,17 @@ def _quota_summary(windows, observed, deadline, now):
         if not number(pct) or pct > 100 or reset <= now:
             return {}
         checked.append((pct, reset))
-        if type(window.get("window_minutes")) is int and window["window_minutes"] == 7 * 24 * 60:
-            weekly.append((pct, reset))
+        minutes = window.get("window_minutes")
+        if type(minutes) is int and minutes in timed:
+            timed[minutes].append((pct, reset))
         deadline = min(deadline, reset)
     # If multiple windows are exhausted they must all reset. Show the
     # last blocking reset, never the earlier reset of a still-empty account.
     pct, reset = min(checked, key=lambda point: (point[0], -point[1] if point[0] == 0 else point[1]))
     result = dict(quota_pct=pct, quota_resets_at=reset, quota_at=observed, quota_until=deadline)
-    if len(weekly) == 1:
-        result.update(weekly_pct=weekly[0][0], weekly_resets_at=weekly[0][1])
+    for duration, label in ((300, "five_hour"), (10080, "weekly")):
+        if len(timed[duration]) == 1:
+            result[label + "_pct"], result[label + "_resets_at"] = timed[duration][0]
     return result
 
 
@@ -267,7 +270,7 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, loca
     if include_quota and provider.get("auth_verified") is True and provider.get("model_verified") is True:
         summary = _quota_summary(windows, min(times), min(times) + ttl, now)
     if quota["status"] in ("capped", "exhausted"):
-        raise PoolUnavailable("pool " + quota["status"], pool, provider, quota=summary)
+        raise PoolUnavailable("pool " + quota["status"], pool, provider, quota=summary, local_limit=local_slots)
     if builtin and not windows:
         raise ValueError("provider collector requires quota windows")
     if quota["status"] != "ok" or not isinstance(windows, list):
@@ -300,7 +303,7 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, loca
         pct = window["pct_remaining"]
         reset = timestamp(window["resets_at"])
         if window["status"] in ("capped", "exhausted") or (number(pct) and pct == 0):
-            raise PoolUnavailable("pool exhausted", pool, provider, quota=summary)
+            raise PoolUnavailable("pool exhausted", pool, provider, quota=summary, local_limit=local_slots)
         if window["status"] != "ok" or not number(pct) or not 0 < pct <= 100 or reset <= now:
             raise ValueError("unknown or expired quota window")
         resets.append(reset)
