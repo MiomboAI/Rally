@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-from . import checkpoint, currency, desktop, orders, scope, sync
+from . import checkpoint, currency, desktop, orders, pressure, scope, sync
 from .routes import check_job, settings, Unavailable
 
 
@@ -28,6 +28,7 @@ class Engine:
     def __init__(self, store, routes, root):
         self.store, self.routes, self.root = store, routes, root
         self.vault = root / "checkpoints.git"
+        self.load_window = pressure.Window()
 
     @staticmethod
     def params(row, attempt):
@@ -266,6 +267,11 @@ class Engine:
         alerts = self.observe_active(errors, beat)
         beat()
         samples = self.routes.probe()
+        for name, sample in samples.items():
+            sample.pop("pressure_shadow", None)
+            node = self.routes.nodes.get(name, {})
+            if measured := self.load_window.observe(name, node, sample, self.store.clock()):
+                sample["pressure_shadow"] = measured
         beat()
         repairs = sync.reconcile(self.store, self.routes, samples)
         updates = currency.maintain(self.routes, samples)

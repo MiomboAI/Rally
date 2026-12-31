@@ -105,6 +105,33 @@ records acceptance, so use task status for later changes. Where supplied,
 `retry_at` is the earliest retry time in Unix seconds. It cannot predict
 when execution will start. Never calculate a start time from queue depth.
 
+### Understand a provider wait
+
+A worker can have a free session slot and no provider quota. Read the
+selected worker's optional `provider_wait` alongside all its `reason_codes`.
+A worker can report both load and quota pressure. Check project and model
+errors first. Waiting for capacity cannot supply a missing checkout.
+
+| Cause | What can help |
+| --- | --- |
+| `weekly_quota`, `quota` | Check the reported reset and confirm the next reading. |
+| `slots`, `capped` | Wait for a slot or check the provider limit. No reset has been verified. |
+| `checking`, `stale`, `login_changed` | Wait for a fresh observation of the active login. |
+| `signed_out`, `missing`, `unverified` | Check the worker's sign-in, collector, roster and clock. |
+
+Times are Unix seconds. Only show `reset_at` while
+`observed_at <= now < valid_until <= reset_at`. Each exhausted account must
+clear all blocking windows. Among verified alternatives on the worker the
+earliest such reset is an estimate. Hide it when evidence expires, including
+on a screen left open. A separate `refresh_after` ends the receiver's short
+cooldown on demand checks. A watcher can publish sooner. Neither time
+schedules a retry or reserves a start. Older peers may omit all these fields.
+
+Use [batch planning](resources.md#plan-parallel-work) to check whether
+several individually ready requests can fit together. Workflow previews
+check independent first steps together. A deferred step can report
+`batch_capacity`. The receiver still checks every task on arrival.
+
 ## Correct a queued task
 
 ```sh

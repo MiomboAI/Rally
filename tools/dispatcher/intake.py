@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from . import mailbox, orders, queue_reasons
+from . import mailbox, orders, provider_wait, queue_reasons
 
 PAGE = 20
 
@@ -71,6 +71,8 @@ def public_progress(why, state):
     if state == "cancelled":
         # Preserve evidence in storage, but do not advertise a retry that was fenced.
         return {"verification": progress["verification"]} if progress.get("verification") else {}
+    if state == "queued" and (wait := provider_wait.public(why.get("provider_wait"))):
+        progress["provider_wait"] = wait
     if "held" in why and "blocker" not in why:
         progress.update(blocker="worker outcome uncertain", fallback="reconciling the original run")
     if "blocker" not in why and why.get("failure") in ("launch", "lost", "oom", "exit", "preparation", "native exit", "settings"):

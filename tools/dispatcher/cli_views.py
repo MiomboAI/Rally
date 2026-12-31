@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from .resources import public_quota
+from . import provider_wait
+from .resources import public_quota, public_sample
 
 
 _SELECTION = {
@@ -38,12 +39,27 @@ def _phase(task):
     return _text(phase) + (" (draining)" if task.get("draining") else "")
 
 
+def provider_hint(row):
+    info = provider_wait.public(row.get("provider_wait"))
+    if not info:
+        return ""
+    detail = provider_wait.CAUSES[info["cause"]]
+    if reset := _reset(info.get("reset_at")):
+        detail += f" (reported reset {reset} UTC, subject to recheck)"
+    if after := info.get("refresh_after"):
+        clock = datetime.fromtimestamp(after, timezone.utc).strftime("%H:%M:%S")
+        detail += f" (on-demand check available after {clock} UTC)"
+    return detail
+
+
 def _blocker(task):
     reasons = [task["blocker"]] if task.get("blocker") else []
     rejected = task.get("rejected")
     for name, items in (rejected if isinstance(rejected, dict) else {}).items():
         if isinstance(items, list) and items:
             reasons.append(f"{name} ({', '.join(map(str, items))})")
+    if hint := provider_hint(task):
+        reasons.append(hint)
     return " — ".join(map(_text, reasons))
 
 
@@ -60,7 +76,7 @@ def _reset(at):
 
 
 def _load(reply):
-    rows, warnings, quotas = [], [], []
+    rows, warnings, quotas, pressure = [], [], [], []
     for name, machine in sorted(reply["machines"].items()):
         state = machine.get("state")
         if state in ("idle", "busy", "full") and not machine.get("unreachable"):
@@ -73,6 +89,15 @@ def _load(reply):
         if not blocker and pools and all(p.get("blocker") for p in pools):
             blocker = ", ".join(dict.fromkeys(str(p["blocker"]) for p in pools))
         rows.append((name, state, slots, machine.get("active"), machine.get("queued"), memory, blocker))
+        if slots and not machine.get("stale_at"):
+            shadow = machine.get("pressure_shadow")
+            load, limit = machine.get("load"), machine.get("max_load")
+            if (isinstance(shadow, dict) and shadow.get("current") in ("hold", "clear")
+                    and shadow.get("sustained") in ("hold", "clear", "unknown")
+                    and all(type(v) in (float, int) and 0 <= v < 2**63 for v in (load, limit))):
+                host = public_sample(machine)
+                pressure.append((name, f"{load:.2f}/{limit:g}", shadow["current"], shadow["sustained"],
+                                 host.get("cpu_pressure_pct"), host.get("memory_pressure_pct")))
         for pool in pools:
             if pool.get("registration_warning"):
                 warnings.append(f"Warning  {_text(name)}  {_text(pool.get('harness'))}  "
@@ -86,6 +111,9 @@ def _load(reply):
                                _reset(quota.get("quota_resets_at")), weekly, _reset(quota.get("weekly_resets_at"))))
     headers = ("MACHINE", "STATE", "USED/TOTAL", "ACTIVE", "QUEUED", "SPARE MiB", "BLOCKER")
     lines = _table(headers, rows) + list(dict.fromkeys(warnings))
+    if pressure:
+        lines.extend(["", "Load gate today and under a proposed sustained-load rule"])
+        lines.extend(_table(("MACHINE", "LOAD/LIMIT", "CURRENT", "PROPOSED", "CPU STALL %", "RAM STALL %"), pressure))
     if quotas:
         lines.append("")
         lines.extend(_table(("MACHINE", "HARNESS", "LOWEST LEFT", "RESET UTC", "WEEKLY LEFT", "WEEKLY RESET UTC"), quotas))
@@ -135,11 +163,12 @@ def _details(task):
 def render(action, reply):
     if action == "preflight" and "workers" in reply:
         rows = [(name, row.get("availability") or ("ready" if row["ready"] else "blocked"),
-                 row.get("mib"), ", ".join(row["reasons"]))
+                 row.get("mib"), ", ".join(filter(None, [*row["reasons"], provider_hint(row)])))
                 for name, row in reply["workers"].items()]
         lines = _table(("WORKER", "STATE", "MiB", "REASONS"), rows)
         if reply.get("target"):
-            lines.append("Selected  " + _text(reply["target"]) + "  " + _settings(reply))
+            label = "Selected" if reply.get("ready") else "Proposed (waiting)"
+            lines.append(label + "  " + _text(reply["target"]) + "  " + _settings(reply))
             if reply.get("selection") in _SELECTION:
                 lines.append(_SELECTION[reply["selection"]])
         if not rows:

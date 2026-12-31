@@ -156,6 +156,9 @@ def _unavailable_pool(job, sample, now):
             continue
         if entry.get("provider") and job.get("provider") and entry["provider"] != job["provider"]:
             continue
+        if ("quota_until" in entry and number(entry["quota_until"]) and entry["quota_until"] <= now
+                and entry.get("reason") in ("pool capped", "pool exhausted")):
+            return dict(entry, reason="pool window expired")
         return entry
     return None
 

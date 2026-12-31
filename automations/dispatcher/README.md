@@ -5,8 +5,9 @@ issues a new order through the same delivery path as an interactive
 request. Direct submissions from any peer work independently of this
 automation. Use a separate [watchdog](../../docs/supervision.md) for the
 desk service. The scheduler account needs [peer configuration](../../docs/peers.md)
-just like any other origin. Set `rally_config` in the private
-`dispatcher.json` only if that account uses a non-default path.
+just like any other origin. Use `--config PATH` for a non-default peer
+roster. The wrapper still honors an existing `rally_config` reference in a
+private `dispatcher.json`. It submits directly through the peer CLI.
 
 1. Copy [submit.job](submit.job) to private storage on the desk. Write a
    JSON object containing `project` and `task` and any required settings.
@@ -24,3 +25,20 @@ just like any other origin. Set `rally_config` in the private
    Resolve a lost reply with `tools/rally receipt "$request_id"` from the
    same account before issuing another order. Pausing the trigger leaves
    accepted tasks on their destinations.
+
+## Retry the same occurrence
+
+Before the first send, persist a unique occurrence ID alongside the
+approved request. Include the schedule name and the original scheduled
+UTC instant, for example `sample-review/2030-04-09T09:15:00Z`. Pass it
+with `--occurrence` on every attempt from the same origin. The wrapper
+derives the same request ID each time. If the scheduler already has a
+32-character lowercase hexadecimal Rally key, use `--key` instead.
+Do not regenerate either ID from the retry time or change the task under
+the same ID. Without either flag the wrapper retains one-off behavior
+and warns that another invocation will create a new request.
+
+To replace a producer, list its triggers and outstanding receipts first.
+Keep one active trigger per occurrence. Recover previously sent orders
+by their existing IDs before switching. Check old receipts and the new
+sender's outbox before retiring a compatibility path.

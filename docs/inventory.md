@@ -3,7 +3,8 @@
 Open **Inventory** in the [dashboard](dashboard.md) to compare worker
 capabilities, skills and MCP server registrations. **Changes** shows the
 latest results reported by each worker. Inventory is optional. It has
-no effect on who can send work.
+no effect on who can send work. For a private CLI report, see
+[fleet checks and receipt-owned updates](fleet-checks.md).
 
 ## Try the workflow
 

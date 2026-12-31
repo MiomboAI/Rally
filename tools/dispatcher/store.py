@@ -10,6 +10,7 @@ import sqlite3
 import time
 import uuid
 
+from . import pressure, provider_wait
 from .placement import rank, selected_pool
 
 
@@ -194,9 +195,15 @@ class Store:
                 if machine in order:
                     order.remove(machine)
             why = dict(ranked=order, rejected=rejected, at=now)
+            shadow_at = pressure.first_opportunity(row, rejected, samples, now)
+            if shadow_at is not None:
+                why.update(shadow_at=shadow_at, shadow_revision=job.get("revisions", 0))
             if not order:
                 why.update(blocker="no eligible worker" if nodes else "no registered worker",
                            fallback="rechecking placement and harness currency each cycle")
+                target = job.get("target")
+                if target in rejected:
+                    why.update(provider_wait.queued(job, samples.get(target, {}), rejected[target], now))
                 if row["due"] > now and skipped:
                     why.update(blocker="; ".join(dict.fromkeys(skipped.values())),
                                fallback="retrying preparation after backoff", retry_at=row["due"])
@@ -208,10 +215,11 @@ class Store:
             run = uuid.uuid4().hex
             session = f'{job["project"]}-{task[:12]}-g{gen}'
             self.db.execute("UPDATE task SET state='running',generation=? WHERE id=?", (gen, task))
+            admission = samples[name] if shadow_at is None else dict(samples[name], shadow_at=shadow_at)
             self.db.execute("""INSERT INTO attempt
                 (task,generation,machine,pool,session,run,mib,started,sample) VALUES(?,?,?,?,?,?,?,?,?)""",
                             (task, gen, name, selected_pool(job, nodes[name], samples[name], self.active(), now)["id"], session, run,
-                             job["mib"], now, json.dumps(samples[name], allow_nan=False)))
+                             job["mib"], now, json.dumps(admission, allow_nan=False)))
             return self.history(task)[-1]
 
     def current(self, attempt):

@@ -131,6 +131,68 @@ placement and the supervisor checks sampled usage. Commands started
 outside Rally have their own limits. For memory failures, compare the
 task's recorded budget and measured peak before changing defaults.
 
+## Plan parallel work
+
+Give Rally the resource requirements for a batch. Leave prompts and
+attachments out. Run a preview from any sender.
+
+```sh
+rally plan --file - --human <<'JSON'
+{
+  "version": 1,
+  "jobs": [
+    {"id": "review", "project": "sample", "scope": "read-only"},
+    {"id": "build", "project": "sample", "kind": "build", "heavy": true,
+     "target": "node-a", "mib": 4096}
+  ]
+}
+JSON
+```
+
+The plan accepts 1–32 uniquely named jobs in up to 128 KiB. Specify
+project, repository, worktree and branch, task kind, capabilities, budget
+and execution settings as for a single order. Use one row per task.
+Exit 0 means the whole batch fits at this check. Omit `--human` to
+compare per-job `preflight` and `worker` choices, `blocked` reasons, the
+greedy assignment and the solver's stopping condition. The preview sends
+no work, creates no receipt and reserves no slots.
+
+Rally builds a binary integer program. Each eligible job and worker pair
+has a 0 or 1 decision. A job uses at most one machine. Session slots,
+spare MiB after reserves, verified provider capacity and an exclusive lock
+for each named project worktree are hard constraints. An explicit machine,
+model or capability requirement stays fixed. Meter percentages never turn
+into extra slots. If readings disagree, the planner uses the more
+restrictive capacity. Each task still needs fresh admission at launch.
+
+First maximize the number that fit. Then prefer more resource headroom
+and spread work across free slots. For example, a flexible review can move
+to a laptop so a desktop with one free slot can run a pinned build.
+Branch and bound starts with a feasible greedy plan. It stops after
+50,000 search nodes or 250 ms of search time and reports `optimal: false`
+if it hit a limit. Network checks run before this budget. A workflow uses
+the result only to preview its independent first steps. The ordinary peer
+sender and worker still decide each live order.
+
+## Compare load policies
+
+`rally pressure --fleet --human` summarizes the latest 256 attempts per
+authorized worker by kind, heavy flag and budget. Use `--target node-a`
+for one worker. The JSON includes observation counts for delay from task
+creation to the first grant, CPU and memory pressure at admission, measured
+peak memory and out-of-memory kills. A missing reading stays unknown.
+An empty history supplies no evidence of safety.
+
+The live one-minute load ceiling still applies. The `pressure_shadow`
+field in `rally load` compares it with a rule that would wait only after
+three high readings at least 15 seconds apart within two minutes.
+A new or interrupted history may be unknown. For a first attempt delayed
+only by load, `earlier` measures seconds from the first opportunity under
+that rule to the actual grant. A shorter wait is hypothetical. The report
+cannot predict contention after an earlier start or justify a limit change
+on its own. For heavy builds, budget for the entire task, including child
+processes. A compiler's own memory setting covers only part of that cost.
+
 ## Read a worker's capacity
 
 `rally load` reports several independent limits. A worker can have free
@@ -150,6 +212,7 @@ The worker also reports available telemetry for placement and diagnosis.
   tasks waiting for CPU time are different signals.
 * A pool's `quota_pct` is the smallest remaining percentage among its
   validated windows. `quota_resets_at` is the reset of that window.
+  For a measured zero it is the last reset among all exhausted windows.
   `quota_at` records the observation time. `quota_until` is the earlier
   of its freshness deadline and the first window reset. These times
   are Unix seconds. Missing or expired percentages are unknown. A

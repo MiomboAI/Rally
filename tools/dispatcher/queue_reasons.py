@@ -34,7 +34,7 @@ _PREFIXES = {
                          "suspect meter", "pool absent from meter evidence"),
     "provider_unavailable": ("provider signed out", "worker share is zero", "pool removed",
                              "invalid pool share configuration", "pool shares exceed measured capacity"),
-    "probe": ("stale or missing probe", "worker probe stale", "initial worker probe pending",
+    "probe": ("stale or missing probe", "worker probe stale", "worker probe timed out", "initial worker probe pending",
               "session census unknown", "harness version unknown", "memory unknown", "memory limit unavailable"),
     "preparation": ("worker preparation failed", "preparation"),
     "verification": ("worker outcome uncertain", "worker never entered confinement"),

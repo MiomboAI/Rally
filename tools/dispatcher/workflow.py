@@ -52,10 +52,17 @@ def preview(network, home, flow, plan, context):
         checks["coding"] = dict(ready=resume["waiting"], worker=resume["worker"], selection="session",
                                 reason_codes=[] if resume["waiting"] else ["feedback_closed"])
     reports = []
+    roots = [s["id"] for s in plan["steps"] if not s.get("after")]
+    batch = None
     for step in plan["steps"]:
         if step["kind"] not in checks:
             order = plans.order(plan, flow, step, resume=resume if step["kind"] == "coding" else None)
-            report = preflight.inspect(network, home, fresh(), order)
+            evidence = {}
+            report = preflight.inspect(network, home, fresh(), order, evidence=evidence)
+            if step["kind"] == "coding" and not resume and len(roots) > 1:
+                # Independent roots share placement labels, never prompts.
+                from . import batch_plan
+                batch = batch_plan.compare({key: (order, report, evidence) for key in roots})
             target = report["target"]
             row = report["workers"].get(target, {})
             codes = row.get("reason_codes", [])
@@ -63,8 +70,24 @@ def preview(network, home, flow, plan, context):
                 codes = sorted({code for w in report["workers"].values() for code in w["reason_codes"]})
             checks[step["kind"]] = dict(ready=report["ready"], worker=target,
                                          selection=report["selection"], reason_codes=codes)
+            if row.get("provider_wait"):
+                checks[step["kind"]]["provider_wait"] = row["provider_wait"]
         reports.append(dict(id=step["id"], kind=step["kind"], **checks[step["kind"]]))
-    return dict(workflow=flow, digest=change_set.digest(plan), source=network.name, steps=reports)
+    result = dict(workflow=flow, digest=change_set.digest(plan), source=network.name, steps=reports)
+    if batch:
+        result["advisory_plan"] = batch
+        for step in reports:
+            proposed = batch["jobs"].get(step["id"])
+            if not proposed or not step["ready"]:
+                continue
+            step.update(worker=proposed["worker"], selection="batch")
+            if not proposed["worker"]:
+                # Each step was eligible by itself, but they cannot all use
+                # the same last slot. This never binds the eventual order.
+                codes = {c for values in proposed["blocked"].values() for c in values}
+                step.update(ready=False, reason_codes=[
+                    "probe" if "inconsistent_or_expired" in codes else "batch_capacity"])
+    return result
 
 
 def advance(fd, network, home, data):

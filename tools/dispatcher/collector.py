@@ -8,6 +8,7 @@ import platform
 import selectors
 import stat
 import subprocess
+import threading
 import time
 import uuid
 
@@ -180,7 +181,9 @@ def collect(fd, path, pool_id, *, local_slots=None):
     source = LOGIN_SOURCE if local_slots is not None else SOURCE
     publish(fd, path.name, pool_id, dict(source=source, observed_at=started, pools={pool_id: row}))
     if reason:
-        return dict(ok=False, error=reason)
+        # A valid exhausted reading has been published. Failure to observe is a
+        # different outcome, even when both prevent new work.
+        return dict(ok=False, error=reason, measured=row["status"] == "exhausted")
     return dict(ok=True, observed_at=started, model=row["model"], local_limit=local_slots or meter.DEDICATED_LIMIT,
                 provider_slots=None)
 
@@ -236,7 +239,7 @@ def recover(config, config_path):
         time.sleep(5)
 
 
-def run(config, config_path, *, watch, recovery=False):
+def run(config, config_path, *, watch, recovery=False, measurement=False):
     pool_id = config.get("dedicated_pool")
     active = bool(config.get("login_pool"))
     if recovery and (not active or watch or config.get("recover_login") is not True):
@@ -267,14 +270,102 @@ def run(config, config_path, *, watch, recovery=False):
         if recovery:
             if not _refresh_due(fd, config, config_path, path, time.time()):
                 return 0
-            return int(not collect(fd, path, pool_id, local_slots=local_slots)["ok"])
+            result = collect(fd, path, pool_id, local_slots=local_slots)
+            return int(not (result["ok"] or result.get("measured")))
         while True:
             result = collect(fd, path, pool_id, local_slots=local_slots)
             print(json.dumps(result), flush=True)
             if not watch:
-                return int(not result["ok"])
+                return int(not (result["ok"] or (measurement and result.get("measured"))))
             time.sleep(30)
     except KeyboardInterrupt:
         return 130
     finally:
         os.close(fd)
+
+
+class DemandRefresh:
+    """Join one bounded local refresh on placement for an opted-in account."""
+
+    def __init__(self, config, config_path, wake):
+        self.config, self.path, self.wake = config, config_path, wake
+        self.lock, self.pending = threading.Lock(), None
+        self.retry, self.delay = 0, 5
+
+    def _attempt(self, event):
+        success = False
+        try:
+            success = not run(self.config, self.path, watch=False, recovery=True)
+        except (OSError, ValueError, KeyError, AttributeError, TypeError, OverflowError, RuntimeError):
+            pass  # Watcher owns the lock, opt-in changed or observation failed.
+        finally:
+            with self.lock:
+                self.retry = time.monotonic() + self.delay
+                self.delay = 5 if success else min(60, self.delay * 2)
+                self.pending = None
+                event.set()
+            self.wake.set()
+
+    def _join(self):
+        with self.lock:
+            if self.pending is None and time.monotonic() >= self.retry:
+                event = threading.Event()
+                self.pending = event
+                try:
+                    threading.Thread(target=self._attempt, args=(event,), daemon=True).start()
+                except RuntimeError:
+                    self.pending = None
+                    self.retry = time.monotonic() + 5
+            return self.pending
+
+    def refresh_after(self):
+        """Receiver cooldown only. A scheduled collector can publish sooner."""
+        with self.lock:
+            remaining = self.retry - time.monotonic()
+            if self.pending is None and remaining > 0:
+                return {HARNESS: time.time() + remaining}
+        return {}
+
+    def _read(self):
+        pool = self.config["login_pool"]
+        try:
+            row = meter.configured(self.config, pool, self.config["node"]["ttl"], include_quota=True)
+            return row, None
+        except meter.PoolUnavailable as exc:
+            denied = dict(id=pool, declared_for=HARNESS, harness=HARNESS, reason=exc.reason, **exc.quota)
+            if exc.model:
+                denied["model"] = exc.model
+            if exc.until:
+                denied["until"] = exc.until
+            return None, denied
+        except (OSError, ValueError, KeyError, AttributeError, TypeError, OverflowError, RecursionError):
+            return None, dict(id=pool, declared_for=HARNESS, harness=HARNESS,
+                              reason="unverified provider evidence")
+
+    def snapshot(self, report, name, *, timeout=1):
+        """Replace just this meter in a private copy, keeping the original host probe and its age."""
+        sample = report.get("samples", {}).get(name, {})
+        if (not self.path or self.config.get("recover_login") is not True or platform.system() != "Linux"
+                or not self.config.get("login_pool") or "pools" not in sample or sample.get("error")):
+            return report
+        row, denied = self._read()
+        if denied and denied["reason"].startswith(("active login observation", "active login or quota")):
+            event = self._join()
+            if event:
+                completed = event.wait(timeout)
+                row, denied = self._read()
+                if not completed and denied and denied["reason"].startswith("active login "):
+                    denied["reason"] = "active login refresh pending"
+        pool = self.config["login_pool"]
+        available = {k: v for k, v in sample["pools"].items() if k != pool}
+        unavailable = [p for p in sample.get("unavailable_pools", ()) if p.get("id") != pool]
+        if row:
+            available[pool] = row
+        else:
+            unavailable.append(denied)
+        current = dict(sample, pools=available, unavailable_pools=unavailable,
+                       provider_refresh_after=self.refresh_after() if denied else {})
+        current.pop("pool", None)
+        if available:
+            current["pool"] = next(iter(available.values()))
+        return dict(report, samples={**report["samples"], name: current})

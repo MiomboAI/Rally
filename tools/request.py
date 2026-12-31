@@ -94,6 +94,12 @@ Omit --human for JSON output.""")
                         help="peer roster (default ~/.local/state/rally/config.json)")
     parser.add_argument("--wait", default=20, type=int, help="per-peer timeout in seconds (default 20)")
     sub = parser.add_subparsers(dest="action", required=True)
+    from dispatcher import fleet_check
+    fleet_check.arguments(sub)
+    batch = sub.add_parser("plan", allow_abbrev=False,
+                           help="compare advisory batch placements without saving or submitting orders")
+    batch.add_argument("--file", type=Path, required=True, help="versioned JSON workload, or - for stdin")
+    batch.add_argument("--human", action="store_true", help="show the suggested placements")
     setup_cli.arguments(sub)
     instructions.arguments(sub)
     sub.add_parser("serve", help="serve as a worker or retry the local outbox on an initiator-only peer")
@@ -229,7 +235,7 @@ Omit --human for JSON output.""")
         config = None if demo else mesh.registry(config_path)
         if args["action"] == "collect":
             from dispatcher import collector
-            return collector.run(config, config_path, watch=args["watch"])
+            return collector.run(config, config_path, watch=args["watch"], measurement=args["measurement"])
         if args["action"] == "wait":
             return wait_for_task(config, args, wait, human)
         if args["action"] == "dashboard":
@@ -250,6 +256,11 @@ Omit --human for JSON output.""")
             else:
                 body["input_digest"] = packets.stage(Path.home(), key, packet)
         network = mesh.Mesh(config, wait)
+        if args["action"] == "plan":
+            from dispatcher import batch_plan
+            return batch_plan.run(network, Path.home(), args["file"], human)
+        if args["action"] in ("verify", "reconcile", "pressure"):
+            return fleet_check.run(network, Path.home(), human=human, **args)
         if args["action"] == "workflow":
             result = workflow.cli(network, Path.home(), args)
         elif args["action"] == "receipt":

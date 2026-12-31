@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from . import client, mailbox, mesh, orders, sync
+from . import cli_views, client, mailbox, mesh, orders, sync
 
 
 OPTIONS = {"project", "repo", "harness", "target", "scope"}
@@ -60,6 +60,8 @@ def _worker(row, unreachable):
     if unreachable:
         return dict(ready=False, reasons=["Worker unreachable."])
     reasons = list(dict.fromkeys(_reason(reason) for reason in row["reasons"]))
+    if not row["ready"] and (detail := cli_views.provider_hint(row)):
+        reasons = [detail, *(reason for reason in reasons if reason not in PROVIDER_MESSAGES.values())]
     result = dict(ready=row["ready"] is True, reasons=reasons)
     if type(row.get("mib")) is int:
         result["mib"] = row["mib"]

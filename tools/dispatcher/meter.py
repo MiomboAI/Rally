@@ -179,7 +179,9 @@ def _quota_summary(windows, observed, deadline, now):
         if type(window.get("window_minutes")) is int and window["window_minutes"] == 7 * 24 * 60:
             weekly.append((pct, reset))
         deadline = min(deadline, reset)
-    pct, reset = min(checked)
+    # If multiple windows are exhausted they must all reset. Show the
+    # last blocking reset, never the earlier reset of a still-empty account.
+    pct, reset = min(checked, key=lambda point: (point[0], -point[1] if point[0] == 0 else point[1]))
     result = dict(quota_pct=pct, quota_resets_at=reset, quota_at=observed, quota_until=deadline)
     if len(weekly) == 1:
         result.update(weekly_pct=weekly[0][0], weekly_resets_at=weekly[0][1])

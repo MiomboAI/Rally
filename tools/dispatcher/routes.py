@@ -154,10 +154,13 @@ class Routes:
             else:
                 pools, errors, unavailable = {}, [], []
                 declared = list(node["pools"].items()) if isinstance(node.get("pools"), dict) else []
-                if node.get("pool"):
+                # Older rosters also name their default in the mapped pools.
+                # Reading it twice can duplicate a denial or mix account samples.
+                if node.get("pool") and node["pool"] not in {v for _, v in declared if isinstance(v, str)}:
                     declared.append((None, node["pool"]))
                 for declared_for, pool_id in dict.fromkeys(
                         (key, value) for key, value in declared if isinstance(value, str) and value):
+                    failures = len(errors)
                     try:
                         pools[pool_id] = meter.configured(self.config, pool_id, node["ttl"], include_quota=True)
                     except meter.PoolUnavailable as exc:
@@ -179,12 +182,20 @@ class Routes:
                             "provider ", "invalid meter", "quota ", "missing measured ", "unknown or expired ",
                             "credential expired", "invalid observation", "ambiguous observation")) else type(exc).__name__
                         errors.append("unverified provider evidence: " + safe)
+                    if len(errors) > failures and declared_for:
+                        # A failed meter belongs to the declared harness. Preserve
+                        # the bounded reason even if a sibling meter is healthy.
+                        unavailable.append(dict(id=pool_id, declared_for=declared_for, reason=errors[-1]))
                 sample["pools"] = pools
                 sample["unavailable_pools"] = unavailable
                 if pools:
                     sample["pool"] = next(iter(pools.values()))
                 elif errors:
-                    sample["error"] = errors[0]
+                    # Unverifiable independence between accounts remains a meter
+                    # fault. Ordinary mapped failures stay local to their harness.
+                    suspect = next((e for e in errors if e.startswith("suspect meter")), None)
+                    if suspect or not any(entry.get("declared_for") for entry in unavailable):
+                        sample["error"] = suspect or errors[0]
             return sample
         except subprocess.TimeoutExpired:
             # Distinct from advisory-healthy: no evidence arrived at all.
