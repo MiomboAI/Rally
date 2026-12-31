@@ -35,9 +35,11 @@ An [enrolled macOS worker](native-macos.md) using an existing login locks
 its private enrollment file to publish the verified release directly from
 the checkout. A probe-only desktop verifies the checkout without publishing
 a launcher. macOS updates reject tracked deletions, renames and file type
-changes. A fast-forward stops at conflicting ignored files. Registration
-maintenance only [adds missing links](sync.md). Preserve active sessions
-and workspaces throughout the rollout.
+changes. To cross the launcher rename on macOS, stage the approved
+revision from the main branch in a separate linked checkout. The old
+checkout keeps its scripts. A fast-forward stops at conflicting ignored
+files. Registration maintenance only [adds missing links](sync.md).
+Preserve active sessions and workspaces throughout the rollout.
 
 ## Select the receiver
 

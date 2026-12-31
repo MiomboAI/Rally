@@ -148,42 +148,43 @@ class LegacyDirectories(unittest.TestCase):
 
 class BriefDialect(unittest.TestCase):
     def test_brief_names_both_env_generations(self):
-        job = {"targets": {"node": "/x/proj/worktrees/tree"}, "project": "proj",
-               "harness": "codex", "purpose": "Do it.", "input_digest": "d",
+        job = {"targets": {"node-a": "/home/sample/projects/sample/worktrees/tree"}, "project": "sample",
+               "harness": "fixture", "purpose": "Do it.", "input_digest": "d",
                "scope": "read-only", "order_id": "o"}
-        attempt = {"machine": "node", "run": RUN, "mib": 512,
-                   "session": "proj-" + "b" * 12 + "-g1"}
+        attempt = {"machine": "node-a", "run": RUN, "mib": 512,
+                   "session": "sample-" + "b" * 12 + "-g1"}
         node = {"launcher": "/releases/x/fh-run"}
-        with mock.patch.object(record, "dispatch_command", return_value=["codex"]):
+        with mock.patch.object(record, "dispatch_command", return_value=["fixture"]):
             argv = record.command(node, job, attempt, restored=True)
         brief = argv[-1]
-        self.assertIn("FH_INPUT_DIR", brief)
-        self.assertIn("FH_RETURN_DIR", brief)
-        self.assertIn("FH_CHECKPOINT_DIR", brief)
+        for prefix in ("FH", "RALLY"):
+            for label in ("INPUT", "RETURN", "CHECKPOINT"):
+                self.assertIn(f"{prefix}_{label}_DIR", brief)
         job["proof"] = True
-        with mock.patch.object(record, "dispatch_command", return_value=["codex"]):
+        with mock.patch.object(record, "dispatch_command", return_value=["fixture"]):
             proof = record.command(node, job, attempt, restored=False)[-1]
         self.assertIn(f".fh-answer-{RUN}", proof)
 
 
 class RolloutChecks(unittest.TestCase):
-    def test_darwin_rename_allowance(self):
-        node = {"os": "Darwin", "worker": "/Users/x/projects/rally/Rally/tools/dispatcher/worker.py"}
-        checkout = Path("/Users/x/projects/rally/Rally")
-        command = rollout.command(node, "mac", "c" * 40, checkout, True, None)
-        self.assertIn(":(exclude)tools/fh_run.py", command)
-        self.assertIn("git cat-file -e " + "c" * 40 + ":tools/rally_run.py", command)
+    def test_darwin_stages_launcher_renames_in_a_separate_checkout(self):
+        node = {"os": "Darwin", "worker": "/Users/sample/projects/rally/Rally/tools/dispatcher/worker.py"}
+        checkout = Path("/Users/sample/projects/rally/Rally")
+        command = rollout.command(node, "mac", "c" * 40, checkout, False, "main")
+        self.assertIn("git worktree add --quiet --detach", command)
+        self.assertIn("--stage", command)
+        self.assertNotIn("merge --ff-only", command)
 
     def test_selected_verify_accepts_compat_launcher(self):
         revision = "c" * 40
-        launcher = f"/home/x/.local/share/rally-tools/releases/{revision}/rally-run"
-        report = {"ok": True, "worker_name": "node", "os": "Linux",
+        launcher = f"/home/sample/.local/share/rally-tools/releases/{revision}/rally-run"
+        report = {"ok": True, "worker_name": "node-a", "os": "Linux",
                   "revision": revision, "launcher": launcher,
-                  "worker": "/home/x/projects/rally/Rally/tools/dispatcher/worker.py",
+                  "worker": "/home/sample/projects/rally/Rally/tools/dispatcher/worker.py",
                   "files": 10, "tree": "d" * 40}
         node = {"os": "Linux",
-                "launcher": f"/home/x/.local/share/rally-tools/releases/{revision}/fh-run"}
-        result = rollout.verify(report, node, "node", revision,
+                "launcher": f"/home/sample/.local/share/rally-tools/releases/{revision}/fh-run"}
+        result = rollout.verify(report, node, "node-a", revision,
                                 report["worker"], launcher, True)
         self.assertEqual(result["launcher"], launcher)
 

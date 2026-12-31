@@ -19,7 +19,7 @@ WORKER = Path("tools/dispatcher/worker.py")
 SCOPE = Path("templates/rally-lane.scope.in")
 RUN = Path("tools/rally_run.py")
 # fh-run is the pre-rename launcher name; releases keep it as a
-# compatibility symlink during the soak (retire after 2027-01-07).
+# compatibility symlink throughout the transition described in docs/rollout.md.
 LEGACY_RUN = Path("tools/fh_run.py")
 LAUNCHERS = ("rally-run", "fh-run")
 

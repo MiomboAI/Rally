@@ -83,19 +83,9 @@ def command(node, identity, revision, checkout, apply, stage):
             f"git merge-base --is-ancestor HEAD {revision}",
         ])
         if system == "Darwin":
-            # Renames also remove a path. Treat them as a deletion and an
-            # addition, except the verified fh- -> rally- rename set:
-            # each legacy deletion is allowed only when its rally-
-            # destination exists in the target revision.
-            pairs = [("templates/fh-lane.scope.in", "templates/rally-lane.scope.in")]
-            pairs += [(f"tools/fh_{name}.py", f"tools/rally_{name}.py")
-                      for name in ("adapters", "policy", "run", "sandbox", "session_identity")]
-            excludes = " ".join(f"':(exclude){old}'" for old, _ in pairs)
-            guards = " && ".join(
-                f"{{ ! git cat-file -e HEAD:{old} 2>/dev/null || "
-                f"git cat-file -e {revision}:{new}; }}" for old, new in pairs)
-            checks.append(f"git diff --quiet --no-renames --diff-filter=DT HEAD {revision} -- . {excludes}")
-            checks.append(guards)
+            # A replacement under a new name still removes the old path.
+            # Stage a linked candidate for cross-generation updates.
+            checks.append(f"git diff --quiet --no-renames --diff-filter=DT HEAD {revision} --")
         checks.append(f"git -c merge.autostash=false merge --ff-only --no-overwrite-ignore --quiet {revision} >/dev/null")
     mode = " --stage" if stage else " --apply" if apply else ""
     if desktop.enabled(node):

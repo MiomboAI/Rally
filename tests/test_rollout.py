@@ -173,6 +173,19 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), before)
         self.assertEqual((self.checkout / "README.md").read_text(), "fixture")
 
+    def test_desktop_preserves_legacy_launcher_even_if_its_replacement_exists(self):
+        legacy = self.source / release.LEGACY_RUN
+        (self.source / release.RUN).rename(legacy)
+        self.commit()
+        self.assertEqual(self.desktop_update(), 0)
+        before = self.revision
+        legacy.rename(self.source / release.RUN)
+        self.commit()
+        self.assertNotEqual(self.desktop_update(), 0)
+        self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), before)
+        self.assertEqual((self.checkout / release.LEGACY_RUN).read_text(), "fixture")
+        self.assertFalse((self.checkout / release.RUN).exists())
+
     def test_desktop_preserves_ignored_files_and_refuses_type_changes(self):
         (self.checkout / ".git/info/exclude").write_text("notes.md\n")
         (self.checkout / "notes.md").write_text("keep")
