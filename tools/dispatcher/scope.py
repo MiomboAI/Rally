@@ -27,6 +27,9 @@ def _state_dir():
 STATE = _state_dir()
 MIB = 1024 * 1024
 CGROUPS = Path("/sys/fs/cgroup")
+# Keep the observer timestamp well inside the dispatcher's absence grace.
+# Sampling continues between durable writes, including while a group drains.
+STATUS_HEARTBEAT = 10
 
 
 def unit(run):
@@ -214,15 +217,25 @@ def supervise(run, mib, command, root=STATE, *, proof=False):
         atomic(path, dict(record, ended=time.time(), failure="launch", code=125))
         raise
     limits = directory / "limits.json"
+    last_sample, next_write = None, 0
+
+    def publish_metrics():
+        nonlocal last_sample, next_write
+        try:
+            record.update(metrics(Path(record["cgroup"])))
+        except FileNotFoundError:
+            pass  # A missing metric alone cannot establish exit.
+        sample = record.get("peak_bytes"), record.get("memory_events")
+        now = time.monotonic()
+        if last_sample != sample or now >= next_write:
+            atomic(path, record)
+            last_sample, next_write = sample, now + STATUS_HEARTBEAT
+
     while True:
         if "cgroup" not in record and limits.exists():
             record.update(json.loads(limits.read_text()))
         if "cgroup" in record:
-            try:
-                record.update(metrics(Path(record["cgroup"])))
-            except FileNotFoundError:
-                pass
-            atomic(path, record)
+            publish_metrics()
         try:
             code = process.wait(timeout=0.2 if "cgroup" in record else 0.02)
             break
@@ -239,11 +252,7 @@ def supervise(run, mib, command, root=STATE, *, proof=False):
     if "cgroup" in record:
         cg = Path(record["cgroup"])
         while population(cg) is not False:
-            try:
-                record.update(metrics(cg))
-                atomic(path, record)
-            except FileNotFoundError:
-                pass  # A missing metric alone cannot establish exit.
+            publish_metrics()
             time.sleep(1)
     if not code and not last.exists():
         code = 125

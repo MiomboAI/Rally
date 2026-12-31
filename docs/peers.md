@@ -319,6 +319,12 @@ A new terminal server and its pane observers inherit that independent
 scope. Each harness still runs under its own measured resource limits.
 The receiver can restart without stopping these sessions.
 
+On Linux, an observer writes a status update immediately when measured
+memory peaks or event counters change and when the process exits. If the
+readings stay the same, it writes a heartbeat every ten seconds. This
+reduces disk activity while waiting for an interactive session to finish.
+Only verified exit can release the reservation.
+
 **Before restarting an older receiver**, inspect its process tree with
 `systemd-cgls --user-unit rally.service`. An existing terminal server keeps
 its original control group. If the receiver still owns a tmux server, a
