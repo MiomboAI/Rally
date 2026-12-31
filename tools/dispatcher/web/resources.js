@@ -42,13 +42,15 @@ const resources = (() => {
       const dated = left==="Stale" || left==="Undated";
       const validWindow = (reset,idle,amount) => idle===true ? amount===100 && reset===undefined :
         measured(reset) && reset>=p.quota_until;
-      const weekly = !dated && left!=="—" && measured(p.quota_until)
+      const visible = (amount, reset, idle) => !dated && left!=="—" && measured(p.quota_until)
         && validWindow(p.quota_resets_at,p.quota_idle,p.quota_pct)
-        && measured(p.weekly_pct) && p.weekly_pct>=p.quota_pct && p.weekly_pct<=100
-        && validWindow(p.weekly_resets_at,p.weekly_idle,p.weekly_pct);
+        && measured(amount) && amount>=p.quota_pct && amount<=100 && validWindow(reset,idle,amount);
+      const short = visible(p.five_hour_pct,p.five_hour_resets_at,p.five_hour_idle);
+      const weekly = visible(p.weekly_pct,p.weekly_resets_at,p.weekly_idle);
       const windows = left==="—" ? [["Quota remaining","Unreported"]] :
-        [[weekly?"Lowest remaining":"Quota remaining",dated && measured(p.quota_pct) ? left+" · last value "+percent(p.quota_pct) : left],
+        [[short||weekly?"Lowest remaining":"Quota remaining",dated && measured(p.quota_pct) ? left+" · last value "+percent(p.quota_pct) : left],
          ["Window resets",stamp(p.quota_resets_at)],
+         ...(short?[["5-hour remaining",percent(p.five_hour_pct)],["5-hour reset",stamp(p.five_hour_resets_at)]]:[]),
          ...(weekly?[["Weekly remaining",percent(p.weekly_pct)],["Weekly reset",stamp(p.weekly_resets_at)]]:[]),
          ["Measured",stamp(p.quota_at)],
          ["Fresh until",p.quota_until ? stamp(p.quota_until) : null]];

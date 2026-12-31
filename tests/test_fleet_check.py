@@ -102,6 +102,19 @@ class FleetCheckTests(unittest.TestCase):
         self.assertEqual((stale["declared"], stale["ownership"], stale["content"]), (False, "external", "differs"))
         self.assertEqual(row["meters"][0]["state"], "exhausted")
 
+    def test_two_pi_meters_are_distinct_without_revealing_roster_or_provider_keys(self):
+        self.node["pools"] = {"pi": "private-label", "pi-sensitive": "private-other"}
+        self.peer.config.update(glm_pool="private-label")
+        self.reading.side_effect = [dict(harness="pi"), FileNotFoundError()]
+        result = fleet_check.inspect(self.net, self.home)
+        worker = result["machines"]["worker"]
+        self.assertEqual(worker["meters"], [dict(harness="pi", collector="glm", state="measured"),
+                                            dict(harness="pi", state="missing")])
+        text = fleet_check.render(result)
+        self.assertIn("pi (glm-5.4) measured, other pi pool missing", text)
+        for hidden in ("private-label", "private-other", "pi-sensitive"):
+            self.assertNotIn(hidden, text + json.dumps(result))
+
     def test_native_script_must_be_an_exact_private_pin_and_never_runs(self):
         self.cli.unlink()
         script = ('#!/bin/sh\nexport PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"\n'

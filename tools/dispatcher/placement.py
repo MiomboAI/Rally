@@ -146,7 +146,8 @@ def _current_unavailable(sample, now):
 
 
 def _unavailable_pool(job, sample, now):
-    """The honestly unavailable pool that would have paid for this job, if any."""
+    """Prefer the ordered provider's own evidence to an unlabelled sibling failure."""
+    best, score = None, ()
     for entry in _current_unavailable(sample, now):
         declared = entry.get("declared_for")
         harness = job.get("harness")
@@ -160,9 +161,13 @@ def _unavailable_pool(job, sample, now):
             continue
         if ("quota_until" in entry and number(entry["quota_until"]) and entry["quota_until"] <= now
                 and entry.get("reason") in ("pool capped", "pool exhausted")):
-            return dict(entry, reason="pool window expired")
-        return entry
-    return None
+            entry = dict(entry, reason="pool window expired")
+        match = (bool(job.get("provider") and entry.get("provider") == job["provider"]),
+                 bool(job.get("model") and entry.get("model") == job["model"]),
+                 bool(harness and entry.get("harness") == harness), declared == harness)
+        if match > score:
+            best, score = entry, match
+    return best
 
 
 def _wrong_model_pool(job, node, sample, now):
@@ -181,12 +186,14 @@ def _wrong_model_pool(job, node, sample, now):
     for pool in candidates:
         if (isinstance(pool, dict) and pool.get("id") in declared
                 and pool.get("harness") == job["harness"]
+                and (not job.get("provider") or job["provider"] == pool.get("provider"))
                 and isinstance(pool.get("model"), str) and pool["model"] != job["model"]
                 and pool.get("verified") is True
                 and sync.fresh(pool.get("at"), now, node["ttl"], desk_local=True)):
             return pool
     for entry in _current_unavailable(sample, now):
         if (entry.get("id") in declared and entry.get("harness") == job["harness"]
+                and (not job.get("provider") or job["provider"] == entry.get("provider"))
                 and isinstance(entry.get("model"), str) and entry["model"] != job["model"]):
             return entry
     return None
@@ -247,7 +254,7 @@ def policy_rejections(job, name, node, sample, now):
             or not sync.fresh(pool.get("at"), now, node["ttl"], desk_local=bool(job.get("harness")))):
         wrong = _wrong_model_pool(job, node, sample, now) if pool is None else None
         unavailable = _unavailable_pool(job, sample, now) if pool is None else None
-        if wrong:
+        if wrong and not (unavailable and unavailable.get("model") == job.get("model")):
             reasons.append(f"pool cannot serve ordered model {job['model']} "
                            f"(provider attests {wrong['model']}, no downgrade)")
         elif unavailable:

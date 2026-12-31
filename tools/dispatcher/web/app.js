@@ -306,7 +306,10 @@ function machineDetails(id,m) {
     ${issue({blocker:machineBlocker(m)})}
     ${canRun?resources.history(m):""}
     ${canRun?resources.subscriptions(m):""}
-    ${Object.entries(m.provider_blockers||{}).map(([h,b])=>section(h,[["Blocker",b]])).join("")}
+    ${Object.entries(m.provider_blockers||{}).map(([h,b])=>{
+      const sibling = (m.pools||[]).some(p=>p.harness===h);
+      return section(sibling?"Other "+titleCase(h)+" pool":titleCase(h),[["Blocker",b]]);
+    }).join("")}
     ${canRun?resources.readings(m):""}
     ${section("Peer",[["Role",role(m)],["Operating system",m.os],["Receiver revision",m.receiver_revision],
       ["Launcher revision",m.launcher_revision]])}

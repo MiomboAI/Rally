@@ -214,6 +214,8 @@ def snapshot(store, name, report, node, default_mib=1024):
             pools.append(dict(harness=p["harness"], model=p["model"], provider=p.get("provider"),
                               free=0, blocker=reason, worker_share=p.get("worker_share"),
                               **resources.public_quota(p, now=now)))
+            if type(p.get("local_limit")) is int and 0 < p["local_limit"] <= slots:
+                pools[-1].update(local_limit=p["local_limit"], provider_slots=None)
             if p.get("id"):
                 reserved_here = [a for a in active if a["pool"] == p["id"]]
                 pools[-1].update(reserved=len(reserved_here), **resources.drains(reserved_here))

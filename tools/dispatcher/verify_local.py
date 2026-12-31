@@ -116,7 +116,7 @@ def _meters(config, now):
     node = config["node"]
     for index, pool in enumerate(placement.declared_pools(node), 1):
         # A roster key or a provider's pool name can contain a login. Publish
-        # only the supported harness or an ordinal, even on failure.
+        # only the supported harness, an ordinal or a fixed built-in collector tag.
         keys = [k for k, value in node.get("pools", {}).items() if value == pool]
         label = next((h for h in ADAPTERS if any(k == h or k.startswith(h + "-") for k in keys)), None)
         try:
@@ -134,7 +134,10 @@ def _meters(config, now):
             state = "missing"
         except ERRORS as exc:
             state = "stale" if "observation stale" in str(exc) else "unverified"
-        yield dict(harness=label or f"meter-{index}", state=state)
+        item = dict(harness=label or f"meter-{index}", state=state)
+        if label == "pi" and pool == config.get("glm_pool") and "pi" in keys:
+            item["collector"] = "glm"
+        yield item
 
 
 def inspect(home, config, receiver, sample):

@@ -198,6 +198,9 @@ rally preflight --project sample --target node-a --harness pi \
 * Both the five-hour and weekly token windows must report capacity.
   A separate tool-call allowance cannot authorize a coding session.
   A zero reading still identifies the model and the blocking reset.
+  Use `rally load --human` to see both windows. If the worker also has
+  another Pi pool, `rally verify --human` labels the GLM collector
+  separately so a missing sibling meter cannot be mistaken for GLM.
 * Readings expire at the first reset or after the shortest of 90 seconds,
   `provider_ttl` and `node.ttl`. A changed login file invalidates the
   reading. A reset always requires a new check. The provider can report
