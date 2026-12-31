@@ -240,10 +240,13 @@ def default_model(models, preferred=()):
 
 
 def provider_evidence(config, now):
-    if config.get("login_pool"):
+    if config.get("glm_pool") or config.get("login_pool"):
         return meter.login_evidence(config, now, provider_evidence)
     try:
-        evidence = json.loads(Path(config.get("provider_cache") or config["pool_cache"]).read_text())
+        path = config.get("provider_cache") or config["pool_cache"]
+        if path in (config.get("login_cache"), config.get("glm_cache")):
+            raise ValueError("built-in observations cannot double as external evidence")
+        evidence = json.loads(Path(path).read_text())
         age = now - meter.timestamp(evidence["observed_at"])
         if not 0 <= age <= config.get("provider_ttl", 90):
             raise ValueError("stale provider observation")
@@ -265,7 +268,8 @@ def unresolved_model(message, job, config, pools, now):
     node = config.get("node") or config.get("nodes", {}).get(job.get("target"), {})
     for name in declared_pools(node):
         row = pools.get(name, {})
-        failed = name in (config.get("dedicated_pool"), config.get("login_pool")) and row.get("status") == "unavailable"
+        builtin = (config.get("dedicated_pool"), config.get("login_pool"), config.get("glm_pool"))
+        failed = name in builtin and row.get("status") == "unavailable"
         if ((row.get("auth_state") != "signed_out" and not failed) or not isinstance(row.get("harness"), str)
                 or row["harness"] not in compatible_harnesses(job)
                 or (job.get("provider") and row.get("provider") != job["provider"])):
