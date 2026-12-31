@@ -173,9 +173,19 @@ slot can run a pinned build. Identical jobs with independent machine
 budgets take the cheapest successive slots without searching permutations.
 Other batches use branch and bound with a feasible greedy plan. It stops after
 50,000 search nodes or 250 ms of search time and reports `optimal: false`
-if it hit a limit. Network checks run before this budget. A workflow uses
-the result only to preview its independent first steps. The ordinary peer
-sender and worker still decide each live order.
+if it hit a limit. Network checks run before this budget.
+
+A [coding workflow](coding.md) also solves a fresh batch at dispatch for
+its new, automatic first steps. The first step to query the fleet supplies
+the joint snapshot. Each order checks the proposed worker against its own
+live reading before saving a route. If eligibility or the memory budget
+changes, the sender uses ordinary placement. Jobs that do not fit together
+can still queue. The worker grants resources at launch.
+
+A standalone `rally plan` stays read-only. Neither its output nor a
+workflow preview can submit work or override a named destination.
+Independent `submit` calls do not share a batch. A multi-agent order stays
+together on one worker.
 
 ## Compare load policies
 

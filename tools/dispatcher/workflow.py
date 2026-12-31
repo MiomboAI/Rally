@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import sys
 
-from . import change_set, coding, mailbox, mesh, preflight, workflow_step
+from . import change_set, coding, mailbox, mesh, preflight, workflow_batch, workflow_step
 from . import workflow_plan as plans
 from .workflow_plan import fresh, matches, require
 
@@ -90,7 +90,7 @@ def preview(network, home, flow, plan, context):
     return result
 
 
-def advance(fd, network, home, data):
+def advance(fd, network, home, data, *, batch=None):
     plan, keys = data["plan"], data["keys"]
     finished = {}
 
@@ -102,7 +102,7 @@ def advance(fd, network, home, data):
             fields = plans.order(plan, data["workflow"], step, resume=None if live else resume)
             if step.get("after"):
                 plans.attach(fd, keys, step, fields, finished)
-            result = workflow_step.advance(fd, network, home, data["context"], key, fields, live=live)
+            result = workflow_step.advance(fd, network, home, data["context"], key, fields, live=live, batch=batch)
             return dict(result, kind=step["kind"])
         except plans.InputTooLarge:
             return dict(state="failed", reason_codes=["input_too_large"])
@@ -149,7 +149,8 @@ def dispatch(network, home, operation, flow, *, step=None, plan_digest=None, pay
             resume = _resume(network, home, context, payload)
             data = plans.create(fd, flow, payload, network, context, resume)
         if operation in ("start", "advance"):
-            return advance(fd, network, home, data)
+            with workflow_batch.start(fd, data) as batch:
+                return advance(fd, network, home, data, batch=batch)
         require(matches(plans.STEP, step) and step in data["keys"], "unknown step")
         key = data["keys"][step]
         reply = dict(workflow=flow, plan_digest=data["digest"], source=network.name, step=step)

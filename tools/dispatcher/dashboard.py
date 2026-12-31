@@ -13,7 +13,7 @@ import time
 import uuid
 
 from . import (client, dashboard_activity, dashboard_dispatch, dashboard_inventory, dashboard_live, dashboard_resources,
-               dashboard_serve, dashboard_terminal, mailbox, mesh, terminal)
+               dashboard_serve, dashboard_terminal, mailbox, mesh, resources, terminal)
 
 
 WEB = Path(__file__).with_name("web")
@@ -70,6 +70,7 @@ def public_task(row):
 
 def public_machine(row):
     machine = fields(row, MACHINE_FIELDS)
+    machine.update(resources.public_drains(row, "active"))
     machine.update(dashboard_resources.numbers(row, dashboard_resources.METRICS))
     if isinstance(row.get("last_known"), dict):
         machine["last_known"] = fields(row["last_known"], ("at", "state", "occupied", "slots"))
@@ -80,6 +81,7 @@ def public_machine(row):
         if isinstance(pool, dict):
             public = fields(pool, keys)
             public.update(dashboard_resources.quota(pool))
+            public.update(resources.public_drains(pool, "reserved"))
             if isinstance(pool.get("registration_warning"), str):
                 public["registration_warning"] = pool["registration_warning"][:240]
             machine["pools"].append(public)

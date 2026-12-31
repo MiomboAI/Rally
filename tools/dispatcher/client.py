@@ -126,7 +126,7 @@ def live(network, home, request):
     return dict(error=error, unavailable=missing)
 
 
-def send(network, home, key, body):
+def send(network, home, key, body, *, batch=None):
     withdrawing = body is not None and body["action"] == "cancel" and set(body) == {"action", "order"}
     if withdrawing:
         key, body = body["order"], None
@@ -195,8 +195,16 @@ def send(network, home, key, body):
                 return dict(request=key, target=target, pending=True, blocker="destination identity changed",
                             fallback="retaining the original destination to prevent delivery to another device")
             if not target:
+                if body is None and original.get("workflow"):
+                    from . import workflow_batch
+                    if workflow_batch.placing(fd, original["workflow"]):
+                        return dict(request=key, pending=True, blocker="workflow placement in progress")
                 try:
-                    selected = placement(network.gather(hint), original, floor_mib)
+                    load = preflight.probe(network, hint, original)
+                    if batch:
+                        # Only narrow this query. The saved order remains automatic.
+                        load = batch.candidates(key, load, original, floor_mib)
+                    selected = placement(load, original, floor_mib)
                 except ValueError as exc:
                     result = dict(request=key, pending=True, blocker=str(exc),
                                   fallback="saved for placement retry, use receipt " + key)

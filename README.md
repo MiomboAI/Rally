@@ -57,9 +57,11 @@ owner can submit, and the option is off by default.
 
 ## Review the changes together.
 
-Give one agent the storefront and another the checkout API. Each works in
-its own Git checkout. A read-only reviewer can check both patches before
-a final agent combines them and runs the tests.
+Give one agent the storefront and another the checkout API. Rally checks
+whether both jobs fit at once. If your desktop has one free slot and
+your laptop can take the other job, each can start in its own checkout.
+A read-only reviewer can check both patches before a final agent combines
+them and runs the tests.
 
 Use [private coding workflows](docs/coding.md) to answer questions, inspect
 the diff and screenshots, or send a change back to the original session.

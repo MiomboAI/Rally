@@ -119,6 +119,12 @@ errors first. Waiting for capacity cannot supply a missing checkout.
 | `checking`, `stale`, `login_changed` | Wait for a fresh observation of the active login. |
 | `signed_out`, `missing`, `unverified` | Check the worker's sign-in, collector, roster and clock. |
 
+When an allowance expires while other workers are answering, the sender
+asks that worker once more for a live reading. It also checks once more if
+the worker was still refreshing its active login. This repeats the placement
+query without sending task text. The new reading replaces the entire prior
+reply. An expired allowance cannot confirm a placement.
+
 Times are Unix seconds. Only show `reset_at` while
 `observed_at <= now < valid_until <= reset_at`. Each exhausted account must
 clear all blocking windows. Among verified alternatives on the worker the
@@ -349,7 +355,14 @@ Cancellation fences queued work, retries and result acceptance. **Live
 sessions keep running.** A launch already in progress can still enter
 its session. Rally keeps counting that reservation and reports
 `draining: true` until it observes exit. Check `status` for the current
-state. Completed and held tasks, saved receipts and evidence are retained.
+state. On updated workers, `rally load --human` shows how many reserved
+slots are **draining** and how many are waiting after cancellation or
+completion. The JSON fields `draining` and `cancelled_draining` are
+subsets of `active` on a machine and `reserved` on a provider pool.
+Do not add these counts to occupied sessions. A cancelled task with no
+attempt holds no slot. A missing probe cannot free a reservation.
+
+Completed and held tasks, saved receipts and evidence are retained.
 An unknown cancellation outcome can be checked with `status` and safely
 retried with the same task ID.
 

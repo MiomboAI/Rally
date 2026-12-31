@@ -81,8 +81,13 @@ and lost responses recover the same private submission keys. Repeating
 `--plan-digest` with the digest returned at preview to bind later reads
 and advances to your approval.
 
-Each independent step gets a separate order and worktree. Steps can share
-a worker. Automatic placement and [safe queued transfers](requests.md)
+Each independent step gets a separate order and worktree. A new automatic
+workflow [places its first steps together](resources.md#plan-parallel-work)
+using live readings. Steps can share a worker if it has room. Approving two
+jobs with only one available slot still submits both. The second can wait
+in the worker queue. A retry with saved delivery state recovers its original
+order. Follow-ups, explicit destinations and dependent steps keep their
+usual routing. Automatic placement and [safe queued transfers](requests.md)
 still apply before launch. Dependencies require verified, clean results.
 A failed, cancelled or dirty dependency skips its descendants. A missing
 receipt or offline worker leaves delivery unconfirmed. Keep the same ID.

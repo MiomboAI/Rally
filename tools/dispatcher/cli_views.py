@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from . import provider_wait
-from .resources import public_quota, public_sample
+from .resources import public_drains, public_quota, public_sample
 
 
 _SELECTION = {
@@ -88,7 +88,17 @@ def _load(reply):
         pools = [p for p in machine.get("pools") or [] if isinstance(p, dict)]
         if not blocker and pools and all(p.get("blocker") for p in pools):
             blocker = ", ".join(dict.fromkeys(str(p["blocker"]) for p in pools))
-        rows.append((name, state, slots, machine.get("active"), machine.get("queued"), memory, blocker))
+        drains = public_drains(machine, "active") if slots and not machine.get("stale_at") else {}
+        rows.append((name, state, slots, machine.get("active"), drains.get("draining"),
+                     machine.get("queued"), memory, blocker))
+        if drains.get("draining"):
+            cancelled = drains["cancelled_draining"]
+            completed = drains["draining"] - cancelled
+            detail = [f"{_text(p.get('harness'))} {p['draining']}" for p in pools
+                      if public_drains(p, "reserved").get("draining")]
+            suffix = " (" + ", ".join(detail) + ")" if detail else ""
+            warnings.append(f"{_text(name)}  Awaiting exit  {cancelled} cancelled, {completed} completed{suffix}. "
+                            "These slots are included in reserved.")
         if slots and not machine.get("stale_at"):
             shadow = machine.get("pressure_shadow")
             load, limit = machine.get("load"), machine.get("max_load")
@@ -109,7 +119,7 @@ def _load(reply):
                 weekly = f"{quota['weekly_pct']:g}%" if "weekly_pct" in quota else None
                 quotas.append((name, pool.get("harness"), f"{quota['quota_pct']:g}%",
                                _reset(quota.get("quota_resets_at")), weekly, _reset(quota.get("weekly_resets_at"))))
-    headers = ("MACHINE", "STATE", "USED/TOTAL", "ACTIVE", "QUEUED", "SPARE MiB", "BLOCKER")
+    headers = ("MACHINE", "STATE", "USED/TOTAL", "RESERVED", "DRAINING", "QUEUED", "SPARE MiB", "BLOCKER")
     lines = _table(headers, rows) + list(dict.fromkeys(warnings))
     if pressure:
         lines.extend(["", "Load gate today and under a proposed sustained-load rule"])
@@ -154,6 +164,8 @@ def _details(task):
         ("Version", verification.get("version")), ("Confined", verification.get("confined")),
         ("Blocker", _blocker(task)), ("Fallback", task.get("fallback")),
     ]
+    if task.get("draining") is True:
+        values.append(("Capacity", "Slot held until the worker confirms exit."))
     due = task.get("retry_at")
     if task.get("state") == "queued" and type(due) in (int, float) and 0 < due < 253402300799:
         values.append(("Retry after", datetime.fromtimestamp(due, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")))

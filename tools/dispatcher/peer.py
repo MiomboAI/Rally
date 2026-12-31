@@ -165,7 +165,8 @@ def snapshot(store, name, report, node, default_mib=1024):
         blocker = load_blocker(sample.get("load"), node["max_load"])
     pools = []
     for p in sample.get("pools", {}).values():
-        reserved = sum(a["pool"] == p["id"] for a in active)
+        reservations = [a for a in active if a["pool"] == p["id"]]
+        reserved = len(reservations)
         capacity = pool_blocker(p, reserved)
         quota = resources.public_quota(p, now=now)
         if not sync.fresh(p.get("at"), now, node["ttl"], desk_local=True):
@@ -182,7 +183,7 @@ def snapshot(store, name, report, node, default_mib=1024):
                 capacity = f"session limit ({used}/{slots} worker slots occupied)"
         pools.append(dict(harness=p["harness"], model=p["model"], provider=p.get("provider"),
                           provider_slots=p.get("provider_slots", p["free"]), reserved=reserved,
-                          worker_share=p.get("worker_share"), free=free,
+                          worker_share=p.get("worker_share"), free=free, **resources.drains(reservations),
                           capacity_error=p.get("capacity_error"), valid_until=p.get("until"),
                           blocker=currency.rejection(p["harness"], node, sample) or capacity, **quota))
         if "local_limit" in p:
@@ -209,6 +210,9 @@ def snapshot(store, name, report, node, default_mib=1024):
             pools.append(dict(harness=p["harness"], model=p["model"], provider=p.get("provider"),
                               free=0, blocker=reason, worker_share=p.get("worker_share"),
                               **resources.public_quota(p, now=now)))
+            if p.get("id"):
+                reserved_here = [a for a in active if a["pool"] == p["id"]]
+                pools[-1].update(reserved=len(reserved_here), **resources.drains(reserved_here))
     for pool in pools:
         warning = sync.registration_warning(pool["harness"], node, sample, now)
         if warning:
@@ -238,7 +242,7 @@ def snapshot(store, name, report, node, default_mib=1024):
                 best_models=sample.get("best_models", {}) if fresh else {},
                 current=sample.get("harness_versions", {}), latest=sample.get("harness_latest", {}),
                 updates=report.get("harness_updates", {}).get(name, {}),
-                **resources.public_sample(sample))
+                **resources.drains(active), **resources.public_sample(sample))
 
 
 class Destination:

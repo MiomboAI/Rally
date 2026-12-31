@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.conformance_fixture import deployment, write_meter
-from tools.dispatcher import client, orders, peer, placement
+from tools.dispatcher import cli_views, client, dashboard, orders, peer, placement
 from tools.dispatcher.store import Store
 
 
@@ -113,6 +113,52 @@ class CapacityDiagnostics(unittest.TestCase):
         self.assertEqual(client.placement({"node-a": report, "node-b": ready}, order)["target"], "node-b")
         with self.assertRaisesRegex(ValueError, "missing from node.sync"):
             client.placement({"node-a": report}, order)
+
+    def test_draining_is_a_subset_of_reservations_until_verified_exit(self):
+        sample = self.sample({"node-a": 2})
+        tasks = [self.store.submit(dict(self.job, targets={"node-a": f"work-{i}"})) for i in range(2)]
+        a, b = [self.store.reserve(task, {"node-a": self.node}, {"node-a": sample}) for task in tasks]
+        sample.update(sessions=[a["session"], b["session"], "local-terminal"])
+        active = self.public(sample)
+        self.assertEqual((active["active"], active["occupied"], active["draining"]), (2, 3, 0))
+        self.store.cancel(tasks[0])
+        self.store.finish(b, draining=True)
+        report = self.public(sample)
+        pool, = report["pools"]
+        self.assertEqual((report["active"], report["occupied"], pool["reserved"], pool["free"]), (2, 3, 2, 0))
+        self.assertEqual((pool["draining"], pool["cancelled_draining"]), (2, 1))
+        self.assertEqual((report["draining"], report["cancelled_draining"]), (2, 1))
+        summary = cli_views.render("load", dict(machines={"node-a": report}))
+        self.assertIn("1 cancelled, 1 completed", summary)
+        self.assertIn("DRAINING", summary)
+        self.assertNotIn(a["session"], summary)
+        web = dashboard.public_machine(report)
+        self.assertEqual((web["draining"], web["pools"][0]["cancelled_draining"]), (2, 1))
+        self.assertNotIn(a["session"], str(web))
+        # Losing the probe is not proof of exit. Unknown capacity cannot be reused.
+        sample.update(sessions=[])
+        self.assertEqual(self.public(sample)["pools"][0]["free"], 0)
+        self.store.retired(a)
+        self.assertEqual(self.public(sample)["cancelled_draining"], 0)
+        self.assertEqual(self.public(sample)["draining"], 1)
+        self.store.release(b["run"])
+        recovered = self.public(sample)
+        self.assertEqual((recovered["active"], recovered["draining"], recovered["pools"][0]["free"]), (0, 0, 2))
+
+    def test_public_draining_requires_consistent_counts_and_a_current_observation(self):
+        sample = self.sample()
+        report = self.public(sample)
+        for count in (False, -1, 1, "private", {}, None):
+            with self.subTest(count=count):
+                row = dict(report, cancelled_draining=count, draining=count)
+                row["pools"] = [dict(report["pools"][0], draining=count)]
+                self.assertNotIn("draining", dashboard.public_machine(row))
+                self.assertNotIn("draining", dashboard.public_machine(row)["pools"][0])
+                self.assertNotIn("Awaiting exit", cli_views.render("load", dict(machines={"node-a": row})))
+        row = dict(report, active=1, draining=1, cancelled_draining=1, stale_at=1)
+        self.assertNotIn("Awaiting exit", cli_views.render("load", dict(machines={"node-a": row})))
+        task = dict(state="cancelled", draining=True)
+        self.assertIn("Slot held", cli_views.render("status", dict(task=task)))
 
     def test_busy_worker_share_is_distinct_from_provider_exhaustion(self):
         sample = self.sample({"node-a": 1, "node-b": 5})
