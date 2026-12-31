@@ -25,6 +25,11 @@ and never require a new port, a public service or a test session.
   files, reads the actual Rally skill targets and contents, and checks
   provider observations. Verified exhaustion is a healthy measurement.
   A healthy release can still be unable to run a job.
+  A link with `unsafe_directory: true` has a directory in its path
+  that is owned by someone else or writable by a group or other users.
+  The check covers the skill directory and its ancestors up through
+  the account's home directory. Review local sharing requirements
+  before changing permissions. The report never exposes local paths.
 * Unreachable, unsupported, denied and incomplete checks remain visible.
   A sender with no receiver is `sender-unchecked` from another machine.
   Run `rally verify --target NAME` on that sender to check its own CLI.

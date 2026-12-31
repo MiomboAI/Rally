@@ -93,6 +93,22 @@ class BundledSkillTests(unittest.TestCase):
         self.assertEqual(bundled_skill.reconcile(self.home, self.node), 0)
         self.assertEqual(self.link.readlink(), self.first)
 
+    def test_unchanged_leaf_does_not_hide_writable_parent_even_after_preview(self):
+        self.link.symlink_to(self.first)
+        self.record()
+        owned = inventory_store.owners(self.home)[(".agents/skills", "rally")]
+        item = dict(kind="skill", name="rally", target=".agents/skills",
+                    source=str(self.second.relative_to(self.home)))
+        preview = inventory_links.describe(self.home, item, owned)
+        self.skills.parent.chmod(0o775)
+        with patch.object(inventory_links, "describe", return_value=preview):
+            with self.assertRaises(sync_local.UntrustedDirectory):
+                inventory_links.apply(self.home, item, owned, "update", preview["token"])
+        self.assertEqual(bundled_skill.reconcile(self.home, self.node), 0)
+        self.assertEqual(self.link.readlink(), self.first)
+        self.assertEqual(self.skills.parent.stat().st_mode & 0o777, 0o775)
+        self.assertEqual(len(inventory_store.history(self.home)), 1)
+
     def test_redirected_destination_is_never_followed(self):
         self.link.symlink_to(self.first)
         self.record()

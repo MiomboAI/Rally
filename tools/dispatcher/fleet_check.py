@@ -74,11 +74,16 @@ def _worker(reply, expected, bundled):
         content = _field(item["content"], ("missing", "differs", "unknown", "matches"))
         ownership = _field(item["ownership"], ("changed", "owned", "external", "unknown"))
         revision = _revision(item.get("revision"))
+        unsafe = item.get("unsafe_directory", False)
+        if type(unsafe) is not bool:
+            raise ValueError("invalid directory evidence")
         ok = (target == "release" and revision == expected and content == "matches" and match
-              and ownership in ("owned", "external"))
+              and ownership in ("owned", "external") and not unsafe)
         links.append(dict(harness=inventory_discovery.display_name(item["harness"]), target=target,
                           content=content, revision=revision, ownership=ownership, ok=ok,
                           declared=item["declared"] is True))
+        if unsafe:
+            links[-1]["unsafe_directory"] = True
     for item in evidence["declarations"]:
         declarations.append(dict(harness=inventory_discovery.display_name(item["harness"]),
                                  current=item["current"] is True, matches=item["matches"] is True))
@@ -154,6 +159,9 @@ def render(result):
             if not r["ok"]:
                 revision = (r["revision"] or r["target"])[:9]
                 details.append(f"{name}  {r['harness']}  Rally skill {revision}  {r['content']}  {r['ownership']}")
+                if r.get("unsafe_directory"):
+                    details.append(f"{name}  {r['harness']}  Check ownership and group or public write access "
+                                   "on the skill directory and its parents.")
     headings = ("MACHINE", "STATE", "CLI", "RECEIVER", "LAUNCHER", "PROBE", "METERS")
     return "\n".join([f"Expected  {result['revision']}", *cli_views._table(headings, rows), *details])
 

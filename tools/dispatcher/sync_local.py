@@ -47,16 +47,28 @@ def relative(value):
     return path
 
 
+class UntrustedDirectory(ValueError):
+    """A local directory cannot protect a registration against other writers."""
+
+
 @contextmanager
-def directory(home, relative_path):
+def directory(home, relative_path, *, trusted=False):
     """Resolve one component at a time. Never write through a symlinked parent."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    def check(handle):
+        if trusted:
+            info = os.fstat(handle)
+            if info.st_uid != os.getuid() or info.st_mode & 0o022:
+                raise UntrustedDirectory("untrusted destination")
+
     fd = os.open(home, flags)
     try:
+        check(fd)
         for component in relative_path.parts:
             child = os.open(component, flags, dir_fd=fd)
             os.close(fd)
             fd = child
+            check(fd)
         yield fd
     finally:
         os.close(fd)
