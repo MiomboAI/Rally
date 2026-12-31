@@ -121,6 +121,21 @@ class LegacyDirectories(unittest.TestCase):
                 worktree_git.location(home, "proj", "tree"),
                 home / ".local/state/fh-lanes/worktree-git/proj/tree")
 
+    def test_broken_symlink_legacy_selection_consistent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / ".local/state").mkdir(parents=True)
+            (home / ".cache").mkdir(parents=True)
+            (home / ".local/state/fh-lanes").symlink_to(home / "gone")
+            (home / ".cache/fh-sandbox").symlink_to(home / "gone")
+            with mock.patch.object(Path, "home", return_value=home):
+                self.assertEqual(scope._state_dir(), home / ".local/state/fh-lanes")
+            self.assertEqual(
+                worktree_git.location(home, "proj", "tree"),
+                home / ".local/state/fh-lanes/worktree-git/proj/tree")
+            self.assertEqual(rally_policy.tool_home_base(home),
+                             home / ".cache/fh-sandbox")
+
     def test_mailbox_legacy_wins(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

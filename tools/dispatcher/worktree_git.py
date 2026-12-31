@@ -43,7 +43,7 @@ def location(home, project, name):
     if not component(project) or not component(name):
         raise ValueError("invalid worktree identity")
     base = Path(home) / ".local/state"
-    state = base / "fh-lanes" if (base / "fh-lanes").exists() else base / "rally-lanes"
+    state = base / "fh-lanes" if os.path.lexists(base / "fh-lanes") else base / "rally-lanes"
     return state / "worktree-git" / project / name
 
 

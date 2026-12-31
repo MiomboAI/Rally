@@ -286,10 +286,20 @@ restart at cutover; live lanes keep their `fh-` scratch and scopes);
 release, and never pair an old receiver with a renamed release's
 launcher for new attempts.
 
-Directory migration, per worker, when convenient during the soak:
-stop the receiver, move `~/.local/state/fh-lanes` to `rally-lanes`
-and `~/.cache/fh-sandbox` to `rally-sandbox` (merge into the target
-first if it already exists and is non-empty), then restart the
-receiver. Retire the `fh-run` symlink, dual acceptance and `FH_*`
+Directory migration is optional during the soak and closes the
+rollback window: pre-rename code reads only `fh-lanes`/`fh-sandbox`,
+so after migrating, rolling back would start on fresh legacy
+directories and orphan the migrated state — and rolling forward
+again would legacy-win onto those fresh directories. Either defer
+migration until rollback is no longer contemplated, or move the
+directories back before any rollback. To migrate one worker: drain
+its lanes (live lanes hold brief, grant and tool-home paths into
+these directories), stop the receiver, move
+`~/.local/state/fh-lanes` to `rally-lanes` and
+`~/.cache/fh-sandbox` to `rally-sandbox`, then restart the receiver.
+If a `rally-` target already exists non-empty, do not merge blindly:
+state trees contain singletons (`vault.git`, admission records,
+mailboxes) that cannot be merged by copying; reconcile manually or
+leave the legacy directory serving. Retire the `fh-run` symlink, dual acceptance and `FH_*`
 duplicates in a later release after at least a week with no `fh-`
 scratch creation or `fh-run` launches (not before 2027-01-07).
