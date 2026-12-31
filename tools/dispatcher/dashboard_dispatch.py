@@ -8,6 +8,7 @@ import time
 import uuid
 
 from . import cli_views, client, mailbox, mesh, orders, sync
+from .workspace import LINK_ONLY
 
 
 OPTIONS = {"project", "repo", "harness", "target", "scope"}
@@ -41,6 +42,8 @@ def _reason(text):
         return text
     if text == "multiple canonical clones, specify --repo":
         return "Multiple checkouts. Specify a repository."
+    if text == LINK_ONLY:
+        return "This checkout link has no write approval. Choose the current project and repository."
     if text == "canonical clone missing for project":
         return "Checkout missing. Check the project and repository or choose another worker."
     if isinstance(text, str) and text.partition(" ")[0] in orders.ADAPTERS:

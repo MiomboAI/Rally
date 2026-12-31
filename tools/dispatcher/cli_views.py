@@ -173,6 +173,11 @@ def _details(task):
     ]
     if task.get("draining") is True:
         values.append(("Capacity", "Slot held until the worker confirms exit."))
+    codes = task.get("reason_codes")
+    if (task.get("state") == "queued" and task.get("generation") == 0 and isinstance(codes, list)
+            and ("project_link" in codes or "project_missing" in codes)):
+        values.append(("Checkout", "Check the current project name. For a renamed standalone order, "
+                                   "the submitting peer can use rally amend TASK_ID --new-project NAME."))
     due = task.get("retry_at")
     if task.get("state") == "queued" and type(due) in (int, float) and 0 < due < 253402300799:
         values.append(("Retry after", datetime.fromtimestamp(due, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")))

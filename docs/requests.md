@@ -92,6 +92,7 @@ Use the codes for display logic. Older clients can still use `reasons`.
 | `provider_limit` | Check provider capacity. The worker can have free local slots. |
 | `memory_limit` | The request exceeds the configured memory ceiling. Check the budget or select a compatible worker. |
 | `project_missing`, `project_ambiguous`, `project_unavailable` | Check the project, repository and branch on that worker. |
+| `project_link` | A matching link lacks mount approval. Select the current project and repository. |
 | `project_base` | The worker checkout has a different commit. Restore the approved base on an eligible worker. |
 | `unsupported`, `capability`, `model`, `settings` | Check worker policy, available tools, the exact model and ordered modes. |
 | `provider_unavailable`, `provider_unknown` | Check provider access and the freshness of its observations. |
@@ -155,6 +156,22 @@ correction. Failed preparation with no launch claim can be corrected.
 To recover a lost reply, repeat the identical correction with
 `--key` and the printed amendment request ID. Check status to see the
 current task settings. The original submission receipt stays unchanged.
+
+If the project was renamed, first check the new name on the assigned worker.
+An old compatibility link never authorizes writes. From the original
+unconfined peer, correct a single standalone order before its first reservation.
+An accepted correction can start the order as soon as it passes admission.
+
+```sh
+rally doctor --live --project new-name
+rally amend "$task_id" --new-project new-name --repo current-repo
+rally status "$task_id" --human
+```
+
+The worker checks the new checkout and recalculates the worktree path.
+Omit `--repo` to keep the original repository selector. Group orders,
+workflows, pinned snapshots, continuations and existing worktrees keep
+their original project. A confined sender cannot change project.
 
 ## Review a private packet with six agents
 

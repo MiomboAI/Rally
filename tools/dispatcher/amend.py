@@ -5,12 +5,16 @@ import json
 
 from . import mailbox, mesh, orders
 
-FIELDS = ("repo", "mib", "model", "effort", "requires", "provider")
+FIELDS = ("repo", "mib", "model", "effort", "requires", "provider", "project")
 
 
 def arguments(parser):
     parser.add_argument("task", metavar="TASK_ID")
     for field in FIELDS:
+        if field == "project":
+            parser.add_argument("--new-project", dest="project", metavar="NAME",
+                                help="correct the project of one unstarted order from its original peer")
+            continue
         parser.add_argument("--" + field, **({"type": int} if field == "mib" else
                             {"action": "append"} if field == "requires" else {}))
     parser.add_argument("--key", help="stable amendment ID for retry after an uncertain reply")
@@ -22,7 +26,7 @@ def send(network, key, project, body):
         raise ValueError("expected a committed task ID")
     change = {k: v for k, v in body.items() if k not in ("task", "action")}
     if not change or change.keys() - set(FIELDS):
-        raise ValueError("specify a repository, memory budget, model, provider, effort or requirements")
+        raise ValueError("specify a project, repository, memory budget, model, provider, effort or requirements")
     query = dict(request=key, project=project, body=dict(action="status", task=task))
     rows = network.gather(query)
     owners = [(n, r["task"]) for n, r in rows.items() if r.get("task", {}).get("id") == task]
@@ -69,14 +73,23 @@ def apply(store, config, source, project, key, body, check_repo):
             raise ValueError("only a queued order with no launch can be corrected")
         if "repo" in change and job.get("worktree"):
             raise ValueError("cannot change the repository of an existing worktree")
+        if "project" in change and not isinstance(change["project"], str):
+            raise ValueError("invalid project")
+        if "project" in change and (
+                project or row["generation"] != 0 or job.get("agents", 1) != 1 or
+                any(job.get(k) for k in ("worktree", "workflow", "parent_task", "base_commit", "capture_changes"))):
+            raise ValueError("project correction requires one unconfined, unstarted standalone order")
         candidate = dict(job, **change)
         plain = dict(orders.body(candidate), task=job["purpose"])
         if "worktree" not in plain:
             plain.pop("branch", None)
         orders.validate(plain)
+        if "project" in change:
+            # Placement must derive a new logical workspace after this revision.
+            candidate["targets"] = {}
         if "mib" in change and change["mib"] > config["node"]["max_mib"]:
             raise ValueError("memory exceeds the worker limit")
-        if "repo" in change and (problem := check_repo(candidate)):
+        if change.keys() & {"project", "repo"} and (problem := check_repo(candidate)):
             raise ValueError(problem)
         if change.keys() & {"model", "provider", "effort"}:
             candidate.pop("resolved", None)

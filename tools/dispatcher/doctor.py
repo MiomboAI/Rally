@@ -10,6 +10,7 @@ import uuid
 from . import collector, currency, desktop, glm, mesh, meter, observations, orders, placement, scope, sync
 from .resources import public_quota
 from .setup_cli import ADAPTERS, version
+from .workspace import LINK_ONLY
 
 
 class Report:
@@ -232,6 +233,9 @@ def checkout(report, name, row):
         return True
     if problem == "multiple canonical clones, specify --repo":
         detail = "Multiple canonical checkouts. Select one with --repo NAME or amend the queued order."
+    elif problem == LINK_ONLY:
+        detail = ("The checkout link has no write approval. Check the current project name. "
+                  "The original sender can use rally amend TASK_ID --new-project NAME on an unstarted order.")
     elif problem == "canonical clone missing for project":
         detail = "Canonical checkout missing. Check the project name and mount or choose a worker with the checkout."
     else:
