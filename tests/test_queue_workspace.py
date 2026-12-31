@@ -66,11 +66,11 @@ class QueueWorkspace(unittest.TestCase):
                 self.assertEqual(self.store.get(task)["job"]["repo"], "second")
 
     def test_link_only_is_reported_without_following_it_or_exposing_a_target(self):
-        old = self.home / "projects" / "old"
+        old = self.home / "projects" / "sample-old"
         old.mkdir()
-        (old / "old").symlink_to(self.first)
+        (old / "sample-old").symlink_to(self.first)
         (old / "reports").symlink_to(old / "missing")
-        row = self.request("load", project="old", placement=True)
+        row = self.request("load", project="sample-old", placement=True)
         self.assertFalse(row["project_available"])
         self.assertEqual(row["project_blocker"], workspace.LINK_ONLY)
         self.assertNotIn(str(self.first), str(row))
@@ -79,23 +79,23 @@ class QueueWorkspace(unittest.TestCase):
         report = doctor.Report()
         self.assertFalse(doctor.checkout(report, "node-a", row))
         self.assertIn("--new-project", report.data["checks"][-1]["detail"])
-        self.assertEqual(self.request("load", project="old", repo="other", placement=True)["project_blocker"],
+        self.assertEqual(self.request("load", project="sample-old", repo="other", placement=True)["project_blocker"],
                          "canonical clone missing for project")
-        self.assertTrue((old / "old").is_symlink())
+        self.assertTrue((old / "sample-old").is_symlink())
         (old / "current" / ".git").mkdir(parents=True)
-        self.assertTrue(self.request("load", project="old", placement=True)["project_available"])
+        self.assertTrue(self.request("load", project="sample-old", placement=True)["project_available"])
 
     def test_origin_can_amend_unstarted_project_after_a_rename(self):
-        previous = self.home / "projects" / "old"
+        previous = self.home / "projects" / "sample-old"
         previous.mkdir()
         (previous / "first").symlink_to(self.first)
-        task = self.request("submit", **dict(self.order, project="old"))["id"]
+        task = self.request("submit", **dict(self.order, project="sample-old"))["id"]
         view = self.request("status", task=task)
         self.assertIn("--new-project", cli_views.render("status", view))
         original = orders.destinations(self.store.get(task)["job"], self.nodes, self.samples)
         self.assertTrue(self.store.plan(task, original))
-        for invalid in ("typo", None, "one/../two", "../sample", "old"):
-            denied = self.request("amend", task=task, revision=0, change={"project": invalid})
+        for invalid in ("typo", None, "one/../two", "../sample", "sample-old"):
+            denied = self.request("amend", task=task, revision=0, change=dict(project=invalid))
             self.assertIn("error", denied)
             self.assertEqual(self.store.get(task)["job"], original)
         change = dict(request=uuid.uuid4().hex, target="node-a",
@@ -118,11 +118,11 @@ class QueueWorkspace(unittest.TestCase):
                            body=dict(self.order, action="submit", **more))
             task = self.worker.accept("node-b", message)["id"]
             update = dict(message, request=uuid.uuid4().hex, body=dict(
-                action="amend", task=task, revision=0, change={"project": "new"}))
+                action="amend", task=task, revision=0, change={"project": "sample-new"}))
             self.assertIn("standalone", self.worker.accept("node-b", update)["error"])
         task, _, attempt = self.reserve()
         self.store.finish(attempt, failure="preparation")
-        self.assertIn("standalone", self.request("amend", task=task, revision=0, change={"project": "new"})["error"])
+        self.assertIn("standalone", self.request("amend", task=task, revision=0, change={"project": "sample-new"})["error"])
 
     def test_explicit_worktree_needs_marker_matching_branch_and_free_workspace(self):
         base = self.project / "worktrees"
