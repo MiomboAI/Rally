@@ -37,7 +37,7 @@ class JobLintCLI(unittest.TestCase):
     def test_refuse_direct_launch_and_shell_syntax(self):
         for body in (
             "", "tmux new-session", "tmux send-keys", "ssh node-a command", "lane_record.py launch",
-            "fh-run --project sample", "python3 -I tools/fh_sandbox.py", "sh launch.sh",
+            "rally-run --project sample", "python3 -I tools/rally_sandbox.py", "sh launch.sh",
             "python3 -I tools/dispatcher/worker.py", "run: " + VALID, json.dumps({"run": VALID}),
             VALID + " --force", VALID + "\n" + VALID, VALID + "; exit", VALID + " && true",
             VALID + " | tee file", VALID + " # note", VALID + "$(true)", VALID + "`true`",

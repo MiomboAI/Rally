@@ -20,7 +20,7 @@ def targets(node, revision):
     if not worker.is_absolute() or ".." in worker.parts or worker.parts[-6:] != suffix.parts:
         raise ValueError("expected a canonical worker path")
     home = worker.parents[5]
-    release = home / ".local/share/rally-tools/releases" / revision / "fh-run"
+    release = home / ".local/share/rally-tools/releases" / revision / "rally-run"
     return worker.parents[2], str(release) if node["os"] == "Linux" or desktop.enabled(node) else None
 
 
@@ -57,7 +57,8 @@ def command(node, identity, revision, checkout, apply, stage):
         if desktop.enabled(node) and desktop.existing_user(node["native"]):
             checks.append('test -f "$HOME/.local/share/rally-tools/native.json"')
         else:
-            checks.append('{ test -f "$HOME/.local/share/rally-tools/tools/fh_run.py" || '
+            checks.append('{ test -f "$HOME/.local/share/rally-tools/tools/rally_run.py" || '
+                          'test -f "$HOME/.local/share/rally-tools/tools/fh_run.py" || '
                           'test -f "$HOME/.local/share/rally-tools/installation.json"; }')
     if stage:
         ref = "refs/heads/" + stage
@@ -89,7 +90,7 @@ def command(node, identity, revision, checkout, apply, stage):
     if desktop.enabled(node):
         mode += " --native " + shlex.quote(json.dumps(node["native"], separators=(",", ":")))
     checks.extend([f'test "$(git rev-parse HEAD)" = {revision}',
-                   "git diff --quiet HEAD -- tools templates/fh-lane.scope.in",
+                   "git diff --quiet HEAD -- tools templates/rally-lane.scope.in templates/fh-lane.scope.in",
                    f'test "$(git hash-object tools/release.py)" = "$(git rev-parse {revision}:tools/release.py)"',
                    f"python3 -I -B tools/release.py {revision}{mode}"])
     return " && ".join(checks)

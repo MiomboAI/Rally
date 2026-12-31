@@ -76,7 +76,8 @@ os.execv(sys.argv[4], sys.argv[4:])
 
 def environment(home, tmp, work, run, project):
     return dict(PATH=PATH, HOME=str(home), TMPDIR=str(tmp), TMP=str(tmp), TEMP=str(tmp),
-                PWD=str(work), FH_TASK=run, FH_PROJECT=project, FH_WORKDIR=str(work),
+                PWD=str(work), RALLY_TASK=run, RALLY_PROJECT=project, RALLY_WORKDIR=str(work),
+                FH_TASK=run, FH_PROJECT=project, FH_WORKDIR=str(work),
                 DEVELOPER_DIR=DEVELOPER_DIR,
                 LANG="en_US.UTF-8", TERM="xterm-256color", GIT_OPTIONAL_LOCKS="0")
 

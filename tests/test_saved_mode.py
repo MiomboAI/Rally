@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from tests.conformance_fixture import deployment
-from tools import fh_adapters
+from tools import rally_adapters
 from tools.dispatcher import intake, orders, permit, scope
 from tools.dispatcher.engine import Engine
 from tools.dispatcher.store import Store
@@ -38,7 +38,7 @@ class SessionIndexTests(unittest.TestCase):
                         'sample','ultra',?)""", (str(self.work), str(self.rollout)))
 
     def saved(self, since=11.99, **kwargs):
-        return fh_adapters.saved_thread(self.home, self.request | kwargs, since)
+        return rally_adapters.saved_thread(self.home, self.request | kwargs, since)
 
     def test_one_current_interactive_thread_with_nonempty_session_data(self):
         self.assertEqual(self.saved(), dict(id="example-thread", model="sample", effort="ultra"))
@@ -75,10 +75,10 @@ class SessionIndexTests(unittest.TestCase):
                     Mock(stdout=json.dumps(dict(models=[model]))), Mock(stdout="SESSION_ID"),
                     Mock(stdout="fast_mode stable " + value)]) as probe:
                 if value == "true":
-                    fh_adapters.verify_support("example", SETTINGS)
+                    rally_adapters.verify_support("example", SETTINGS)
                 else:
                     with self.assertRaisesRegex(ValueError, "fast mode differs"):
-                        fh_adapters.verify_support("example", SETTINGS)
+                        rally_adapters.verify_support("example", SETTINGS)
                 self.assertIn("service_tier=fast", probe.call_args.args[0])
                 self.assertIn("features.fast_mode=true", probe.call_args.args[0])
 
@@ -91,13 +91,13 @@ class SessionIndexTests(unittest.TestCase):
     def test_unsupported_persistence_refused_before_launch(self):
         for harness in ("pi", "claude-code"):
             with self.assertRaisesRegex(ValueError, "persistence cannot be verified"):
-                fh_adapters.dispatch_command(dict(harness=harness, model="sample", persistent=True))
+                rally_adapters.dispatch_command(dict(harness=harness, model="sample", persistent=True))
 
 
 class ExecutionTests(unittest.TestCase):
     def test_receipt_must_match_actual_sandbox_scope(self):
         request = dict(settings=SETTINGS, version="example", scope="read-only", input_digest=None)
-        argv = ["--scope", "worktree", "--", *fh_adapters.dispatch_command(SETTINGS), "--", "private"]
+        argv = ["--scope", "worktree", "--", *rally_adapters.dispatch_command(SETTINGS), "--", "private"]
         with self.assertRaisesRegex(ValueError, "confinement differs"):
             permit.verification(request, argv)
 

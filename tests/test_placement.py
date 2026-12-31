@@ -2,7 +2,7 @@
 
 Real Landlock enforcement runs only in child processes, so the test runner is
 never confined; those tests skip when the kernel lacks Landlock ABI 3. Every
-test patches ``fh_sandbox.confine`` in this process to fail loudly, so a
+test patches ``rally_sandbox.confine`` in this process to fail loudly, so a
 regression cannot restrict the runner itself.
 """
 import contextlib
@@ -21,8 +21,8 @@ from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
-import fh_policy as policy  # noqa: E402
-import fh_sandbox as sandbox  # noqa: E402
+import rally_policy as policy  # noqa: E402
+import rally_sandbox as sandbox  # noqa: E402
 LANDLOCK = sandbox.landlock_abi() >= sandbox.MIN_ABI
 REAL_CONFINE = sandbox.confine
 
@@ -41,7 +41,7 @@ class Home(unittest.TestCase):
         temp_parent = Path(self.tmp.name).resolve()
         if not any(temp_parent.is_relative_to(Path(root).resolve()) for root in policy.TEMP_ROOTS):
             self.enterContext(patch.object(policy, "TEMP_ROOTS", (*policy.TEMP_ROOTS, str(temp_parent))))
-        self.scratch = Path(tempfile.mkdtemp(prefix="fh-test-", dir=temp_parent))
+        self.scratch = Path(tempfile.mkdtemp(prefix="rally-test-", dir=temp_parent))
         self.addCleanup(shutil.rmtree, self.scratch, True)
         guard = patch.object(sandbox, "confine", side_effect=AssertionError("confine() ran in the test process"))
         guard.start()
@@ -65,9 +65,9 @@ class PolicyTests(Home):
         self.assertIn(str((self.home / "projects/alpha").resolve()), granted)
         self.assertIn(str(self.scratch.resolve()), granted)
         self.assertNotIn(str(self.home / "shared-store/Projects/alpha"), granted)
-        self.assertIn(str(self.home / ".cache/fh-sandbox/alpha"), granted)
-        self.assertNotIn(str(self.home / ".cache/fh-sandbox"), granted)
-        self.assertNotIn(str(self.home / ".cache/fh-sandbox/beta"), granted)   # one tool home per project
+        self.assertIn(str(self.home / ".cache/rally-sandbox/alpha"), granted)
+        self.assertNotIn(str(self.home / ".cache/rally-sandbox"), granted)
+        self.assertNotIn(str(self.home / ".cache/rally-sandbox/beta"), granted)   # one tool home per project
         # Unconfined caches, credentials, PATH and install trees, configuration and fleet control state stay read-only.
         for refused in ("", "projects", "projects/beta", "shared-store", "shared-store/Projects/beta", "stray-dir",
                         "capabilities", ".alias-to-beta", ".undeclared-tool", ".ssh", ".fleet", ".local", ".local/bin",
@@ -79,7 +79,7 @@ class PolicyTests(Home):
     def test_caches_and_build_state_move_to_the_confined_tool_home(self):
         (self.home / ".cache/ms-playwright").mkdir()
         placement = self.placement(environ={"XDG_CACHE_HOME": str(self.home / ".cache"), "MAVEN_OPTS": "-Xmx2g"})
-        tool_home = self.home / ".cache/fh-sandbox/alpha"
+        tool_home = self.home / ".cache/rally-sandbox/alpha"
         self.assertEqual(placement.tool_home, str(tool_home))
         env = placement.env
         for name, sub in (("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state"), ("npm_config_cache", "npm"),
@@ -142,8 +142,8 @@ class PolicyTests(Home):
     def test_caller_state_locations_never_escape_the_tool_home(self):
         env = self.placement(environ={"XDG_STATE_HOME": str(self.home), "XDG_CACHE_HOME": "/etc"}).env
         self.assertEqual((env["XDG_STATE_HOME"], env["XDG_CACHE_HOME"]),
-                         (str(self.home / ".cache/fh-sandbox/alpha/state"), str(self.home / ".cache/fh-sandbox/alpha/cache")))
-        self.assertTrue(all(Path(d).is_relative_to(self.home / ".cache/fh-sandbox/alpha") for d in self.placement().ensure))
+                         (str(self.home / ".cache/rally-sandbox/alpha/state"), str(self.home / ".cache/rally-sandbox/alpha/cache")))
+        self.assertTrue(all(Path(d).is_relative_to(self.home / ".cache/rally-sandbox/alpha") for d in self.placement().ensure))
 
 
 class SandboxUnitTests(Home):
@@ -152,7 +152,7 @@ class SandboxUnitTests(Home):
         with patch.object(sandbox, "landlock_abi", return_value=8), patch.object(sandbox, "confine", return_value=8):
             with self.assertRaisesRegex(sandbox.SandboxError, "still accepts"):
                 sandbox.enter(placement, {}, self.home)
-        self.assertEqual([p.name for p in self.home.iterdir() if p.name.startswith(".fh-sandbox-probe")], [])
+        self.assertEqual([p.name for p in self.home.iterdir() if p.name.startswith(".rally-sandbox-probe")], [])
 
     def test_enter_confines_before_it_provisions_anything(self):
         order = []
@@ -163,7 +163,7 @@ class SandboxUnitTests(Home):
                 patch.object(sandbox, "assert_home_refuses", side_effect=lambda home: order.append("probe")):
             env = sandbox.enter(self.placement(), {"KEEP": "1"}, self.home)
         self.assertEqual(order, ["tool home", "confine", "prepare", "probe"])
-        self.assertEqual((env["KEEP"], env["FH_PROJECT"], env["FH_SANDBOX"]), ("1", "alpha", "landlock-abi8"))
+        self.assertEqual((env["KEEP"], env["RALLY_PROJECT"], env["RALLY_SANDBOX"]), ("1", "alpha", "landlock-abi8"))
 
     def test_tool_home_is_created_private_and_must_stay_a_real_directory(self):
         placement = self.placement()
@@ -179,11 +179,11 @@ class SandboxUnitTests(Home):
         with patch.object(sandbox, "landlock_abi", return_value=0):
             with self.assertRaisesRegex(sandbox.SandboxError, "unavailable"):
                 sandbox.preflight(self.home)
-        (self.home / ".cache/fh-sandbox/alpha").mkdir(parents=True)
+        (self.home / ".cache/rally-sandbox/alpha").mkdir(parents=True)
         placement = self.placement()
         with patch.object(sandbox, "landlock_abi", return_value=8):
             self.assertEqual(sandbox.preflight(self.home, placement), 8)
-            for inside in (self.home / "projects/beta/Rally/tools", self.home / ".cache/fh-sandbox/alpha/tools",
+            for inside in (self.home / "projects/beta/Rally/tools", self.home / ".cache/rally-sandbox/alpha/tools",
                            self.scratch / "tools"):
                 with patch.object(sandbox, "TOOLS", str(inside)):
                     with self.assertRaisesRegex(sandbox.SandboxError, "rewrite"):
@@ -220,8 +220,8 @@ class SandboxKernelTests(Home):
         code = textwrap.dedent(f"""
             import json, os, sys
             sys.path.insert(0, {str(TOOLS)!r})
-            import fh_sandbox
-            fh_sandbox.confine({[str(g) for g in grants]!r})
+            import rally_sandbox
+            rally_sandbox.confine({[str(g) for g in grants]!r})
             results = {{}}
             def attempt(label, fn):
                 try:
@@ -267,7 +267,7 @@ class SandboxKernelTests(Home):
             rc = subprocess.run(["sh", "-c", "touch {self.home}/child-escape"], capture_output=True).returncode
             results["child"] = "denied" if rc else "ok"
             def again():
-                fh_sandbox.confine([{str(self.home)!r}])
+                rally_sandbox.confine([{str(self.home)!r}])
                 open({str(self.home / 'widened')!r}, "w").close()
             attempt("widen", again)
         """)

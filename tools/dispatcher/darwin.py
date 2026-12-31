@@ -62,7 +62,8 @@ def authorize(native, tools=None):
     launcher = Path(native["launcher"])
     base = marker.parent / "releases"
     if (launcher.parents[1] != base or launcher.parent.resolve(strict=True) != launcher.parent
-            or launcher.resolve(strict=True) != launcher.parent / "tools/fh_run.py"
+            or launcher.resolve(strict=True) not in (launcher.parent / "tools/rally_run.py",
+                                                     launcher.parent / "tools/fh_run.py")
             or not os.access(launcher, os.X_OK) or tools is not None and tools != launcher.parent / "tools"):
         raise ValueError("unverified native release")
     return marker

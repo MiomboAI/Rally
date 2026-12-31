@@ -33,12 +33,12 @@ def command(argv, required):
 
 def linux(report):
     if __package__.startswith("tools."):
-        from .. import fh_sandbox
+        from .. import rally_sandbox
     else:
-        import fh_sandbox
-    abi = fh_sandbox.landlock_abi()
-    report.add("landlock", abi >= fh_sandbox.MIN_ABI,
-               f"Kernel ABI {abi}, need at least {fh_sandbox.MIN_ABI} (upstream Linux 6.2+).")
+        import rally_sandbox
+    abi = rally_sandbox.landlock_abi()
+    report.add("landlock", abi >= rally_sandbox.MIN_ABI,
+               f"Kernel ABI {abi}, need at least {rally_sandbox.MIN_ABI} (upstream Linux 6.2+).")
     report.add("launcher Python", command(["/usr/bin/python3", "-I", "-B", "-c",
                "import sys; print('ready' if sys.version_info >= (3, 11) else 'old')"], "ready"),
                "The Linux launcher needs /usr/bin/python3 at version 3.11 or later.")

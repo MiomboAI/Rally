@@ -29,7 +29,7 @@ def private():
         yield desktop(Path.home())
         return
     # Never derive this from a caller's cwd or possibly home-pointing TMPDIR.
-    path = Path(tempfile.mkdtemp(prefix="fh-helper-", dir="/tmp")).resolve()
+    path = Path(tempfile.mkdtemp(prefix="rally-helper-", dir="/tmp")).resolve()
     try:
         yield path, {key: str(path) for key in ("PWD", "TMPDIR", "TMP", "TEMP")}
     finally:

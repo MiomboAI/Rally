@@ -65,7 +65,7 @@ an existing-login request.
    `python3 -I -B tools/release.py "$(git rev-parse HEAD)" --apply --native "$mapping"`.
    Set `mapping` to the same JSON object. An existing login uses its
    enrollment file as a lock. Set `launcher` to the returned absolute
-   `releases/<revision>/fh-run` path.
+   `releases/<revision>/rally-run` path.
 4. Include the Mac in `workers` on its own peer, start its receiver and
    check the local `latest.json` before advertising the new capability
    to other peers. Confirm the protected session policy, UID, backend,
@@ -107,7 +107,7 @@ Prepare a fresh worker-owned linked checkout on the required branch at
 `~/projects/<project>/worktrees/<name>`. Its Git metadata must belong to
 the project's canonical clone. Never use a personal worktree. Prepare a
 private, unused runtime home at
-`~/.local/state/fh-lanes/homes/<project>/<name>`. Use mode `0700` for
+`~/.local/state/rally-lanes/homes/<project>/<name>`. Use mode `0700` for
 the state directory and runtime home. Provide only approved local harness
 setup, including any required trust and skill registrations. Use the
 standard harness login for the machine.

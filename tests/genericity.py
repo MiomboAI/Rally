@@ -17,7 +17,7 @@ def tracked(root):
 
 def deployment_terms():
     """Optional additional names from a private newline-delimited deployment inventory."""
-    file = os.environ.get("FH_DEPLOYMENT_TERMS")
+    file = os.environ.get("RALLY_DEPLOYMENT_TERMS") or os.environ.get("FH_DEPLOYMENT_TERMS")
     if file is None:
         return ()
     terms = [line.strip() for line in Path(file).read_text().splitlines() if line.strip()]
@@ -31,7 +31,7 @@ def deployment_terms():
 _ALLOWED = {
     "README.md": "codex",
     "SPEC.md": "codex",
-    "tools/fh_adapters.py": "codex claude openai anthropic",
+    "tools/rally_adapters.py": "codex claude openai anthropic",
     "tools/dispatcher/currency.py": "claude",
     "tools/dispatcher/collector.py": "codex chatgpt openai",
     "tools/dispatcher/setup_cli.py": "codex",

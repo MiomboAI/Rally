@@ -162,7 +162,7 @@ class ConformanceTests(unittest.TestCase):
 
     def test_route_and_provider_rejections(self):
         for target, changes in (
-            (self.node, dict(launch_helper=[])), (self.node, dict(launcher="fh-run")),
+            (self.node, dict(launch_helper=[])), (self.node, dict(launcher="rally-run")),
             (self.config, dict(pool_cache=None)), (self.config, dict(lane_record=None)),
             (self.node, dict(deny=["coding"])), (self.sample, dict(harness_versions={})),
             (self.pool, dict(verified=1)), (self.pool, dict(at=1)),

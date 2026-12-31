@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from tests.conformance_fixture import deployment
-from tools import fh_adapters
+from tools import rally_adapters
 from tools.dispatcher import intake, orders, packets, scope, wire
 from tools.dispatcher.engine import Engine
 from tools.dispatcher.store import Store
@@ -57,7 +57,7 @@ class ReviewReturns(unittest.TestCase):
         self.assertTrue(self.store.claim(attempt, "launch/1"))
         self.assertTrue(self.store.publish(attempt, "digest", {}))
         self.store.db.execute("INSERT INTO forwarded VALUES (?,?)", (run, time.time()))
-        evidence = dict(scope="read-only", settings=fh_adapters.settings(job), version="2.0.0", input_digest=None)
+        evidence = dict(scope="read-only", settings=rally_adapters.settings(job), version="2.0.0", input_digest=None)
         folder = self.root / "admission" / run
         folder.mkdir(parents=True)
         (folder / "claimed.json").touch()

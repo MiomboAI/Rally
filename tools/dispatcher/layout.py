@@ -11,9 +11,9 @@ import re
 import stat
 
 if __package__.startswith("tools."):
-    from ..fh_adapters import SLUG
+    from ..rally_adapters import SLUG
 else:
-    from fh_adapters import SLUG
+    from rally_adapters import SLUG
 
 
 RESERVED = frozenset({"AGENTS.md", "capabilities", "projects"})

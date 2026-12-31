@@ -22,13 +22,13 @@ and evidence in private storage. Each registry row needs these values.
 | `os` | `Linux` or `Darwin` |
 | `helper` | Registered guarded helper argument vector |
 | `protocol` | `run` for framed helpers, otherwise `argv` (default) |
-| `launcher` | For execution workers, absolute path to the reviewed version's `fh-run`, set below |
+| `launcher` | For execution workers, absolute path to the reviewed version's `rally-run`, set below |
 
 Each worker must already have a clean canonical clone on `main` and a
 working `origin`. Linux workers and dedicated macOS worker accounts also
 need an existing installation. Rally checks `~/.local/share/rally-tools/`
 for the installer's `installation.json` receipt or the older
-`tools/fh_run.py` launcher. For a first installation, follow the
+`tools/rally_run.py` launcher. For a first installation, follow the
 [peer guide](peers.md).
 
 An [enrolled macOS worker](native-macos.md) using an existing login locks
@@ -175,7 +175,7 @@ Run in one shell.
 set -eu
 umask 077
 REV=$(git rev-parse HEAD)
-git diff --exit-code HEAD -- tools templates/fh-lane.scope.in
+git diff --exit-code HEAD -- tools templates/rally-lane.scope.in
 dispatch() { python3 -I tools/dispatch.py --config dispatcher.json "$@"; }
 dispatch rollout "$REV" --apply
 ```
@@ -183,9 +183,9 @@ dispatch rollout "$REV" --apply
 This reaches every configured node through its existing helper. Each node
 checks its identity, platform, path, branch and clean status. Apply fetches
 `origin main`, requires the revision on that history and fast-forwards only.
-Execution workers stage Git blobs for `tools/` and `templates/fh-lane.scope.in` outside
+Execution workers stage Git blobs for `tools/` and `templates/rally-lane.scope.in` outside
 project workspaces, verify their hashes and executable bits, then publish
-the versioned directory with a relative `fh-run` symlink. The global launcher
+the versioned directory with a relative `rally-run` symlink. The global launcher
 and existing releases remain untouched. A failed run may leave a partial
 fleet upgrade or an unpublished staging directory. Keep scheduling paused,
 resolve the failed rows and repeat the same command.

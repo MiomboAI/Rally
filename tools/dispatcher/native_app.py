@@ -41,7 +41,7 @@ def configure(binary, env, policy):
         return [], policy
     if path.is_relative_to(Path.home()) and path != installed():
         raise ValueError("native harness changed")
-    run = env["FH_TASK"]
+    run = env.get("RALLY_TASK") or env["FH_TASK"]
     if run != "inspection" and not re.fullmatch("[0-9a-f]{32}", run):
         raise ValueError("invalid native task identity")
     home = Path.home()

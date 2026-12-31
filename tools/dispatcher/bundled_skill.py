@@ -23,10 +23,16 @@ def _source(home, release):
     if not PUBLISHED.fullmatch(source):
         raise ValueError("not a published skill")
     inventory_links.source_info(home, dict(kind="skill", source=source))
-    launcher = release / "fh-run"
-    script = release / "tools/fh_run.py"
-    if (not launcher.is_symlink() or os.readlink(launcher) != "tools/fh_run.py"
-            or launcher.resolve(strict=True) != script):
+    # Accept pre-rename releases (fh-run -> tools/fh_run.py) during soak.
+    launcher = script = None
+    for name, target in (("rally-run", "tools/rally_run.py"),
+                         ("fh-run", "tools/rally_run.py"),
+                         ("fh-run", "tools/fh_run.py")):
+        candidate = release / name
+        if candidate.is_symlink() and os.readlink(candidate) == target:
+            launcher, script = candidate, release / target
+            break
+    if launcher is None or launcher.resolve(strict=True) != script:
         raise ValueError("unverified release")
     inventory_links.source_info(home, dict(kind="capability", source=str(script.relative_to(home))))
     return source
@@ -116,7 +122,7 @@ def reconcile(home, node, *, previous=None):
     count = 0
     try:
         launcher = Path(node["launcher"])
-        if (launcher.name != "fh-run" or str(launcher) != node["launcher"]
+        if (launcher.name not in ("rally-run", "fh-run") or str(launcher) != node["launcher"]
                 or node.get("role") != "worker" or node.get("os") != platform.system()):
             return 0
         source = _source(home, launcher.parent)

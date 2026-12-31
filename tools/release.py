@@ -16,8 +16,12 @@ import tempfile
 
 
 WORKER = Path("tools/dispatcher/worker.py")
-SCOPE = Path("templates/fh-lane.scope.in")
-RUN = Path("tools/fh_run.py")
+SCOPE = Path("templates/rally-lane.scope.in")
+RUN = Path("tools/rally_run.py")
+# fh-run is the pre-rename launcher name; releases keep it as a
+# compatibility symlink during the soak (retire after 2027-01-07).
+LEGACY_RUN = Path("tools/fh_run.py")
+LAUNCHERS = ("rally-run", "fh-run")
 
 
 def git(*args):
@@ -68,9 +72,9 @@ def verify_record(marker):
 
 def installation(base):
     """Accept an existing tools installation or the explicit local install receipt."""
-    legacy = base / RUN
-    if legacy.is_file():
-        return legacy
+    for legacy in (base / RUN, base / LEGACY_RUN):
+        if legacy.is_file():
+            return legacy
     try:
         return verify_record(base / INSTALL_RECORD)
     except FileNotFoundError:
@@ -105,16 +109,18 @@ def publish(base, revision, files, apply, *, lock):
                 stream.write(git("show", f"{revision}:{path}"))
             item.chmod(0o700 if executable else 0o600)
         verify(staged, files)
-        (staged / "fh-run").symlink_to(RUN)
+        for name in LAUNCHERS:
+            (staged / name).symlink_to(RUN)
         # Serialize publication and preserve even an incomplete existing release.
         with lock.open("rb") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             if not target.exists() and not target.is_symlink():
                 staged.rename(target)
     verify(target, files)
-    link = target / "fh-run"
+    link = target / "rally-run"
+    links = {target / name for name in LAUNCHERS}
     for item in (target, *target.rglob("*")):
-        if item == link:
+        if item in links:
             continue
         info = item.lstat()
         path = item.relative_to(target)
@@ -125,8 +131,11 @@ def publish(base, revision, files, apply, *, lock):
         cache = item.parent.name == "__pycache__" and item.suffix == ".pyc" and item.is_file()
         if item.is_symlink() or not (item.is_dir() or cache):
             raise ValueError(f"unexpected release entry at {path}")
-    if not link.is_symlink() or os.readlink(link) != str(RUN) or not os.access(link, os.X_OK):
-        raise ValueError("unverified launcher")
+    for name in LAUNCHERS:
+        candidate = target / name
+        if (not candidate.is_symlink() or os.readlink(candidate) != str(RUN)
+                or not os.access(candidate, os.X_OK)):
+            raise ValueError("unverified launcher")
     return str(link)
 
 

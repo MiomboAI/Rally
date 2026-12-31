@@ -186,7 +186,9 @@ def execute(op, args):
             if args.get("proof") and result["entered"]:
                 request = json.loads((folder / "approved.json").read_text())
                 checkout = Layout(Path.home(), request.get("mounts", {})).worktree(request["workspace"])
-                answer = checkout / (".fh-answer-" + run)
+                answer = checkout / (".rally-answer-" + run)
+                if not answer.is_file():
+                    answer = checkout / (".fh-answer-" + run)
                 if answer.is_file() and not answer.is_symlink() and answer.stat().st_size <= 8:
                     result["answer"] = 42 if answer.read_bytes().strip() == b"42" else None
         return result
@@ -202,7 +204,10 @@ def execute(op, args):
             return checkpoint.export(workspace, task, oid)
         scope.unit(args["run"])
         project = Path(args["workspace"]).parts[-3]
-        target = layout.workshop(project) / ".fh-recovery" / args["run"]
+        target = layout.workshop(project) / ".rally-recovery" / args["run"]
+        legacy = layout.workshop(project) / ".fh-recovery" / args["run"]
+        if not target.exists() and legacy.exists():
+            target = legacy
         if target.resolve() != target:
             raise ValueError("redirected recovery directory")
         checkpoint.restore(scope.STATE / "vault.git", target, task, oid, paths,

@@ -23,7 +23,7 @@
         "node-a"
       ],
       "worker": "/home/operator/projects/rally/Rally/tools/dispatcher/worker.py",
-      "launcher": "/home/operator/.local/share/rally-tools/releases/example/fh-run",
+      "launcher": "/home/operator/.local/share/rally-tools/releases/example/rally-run",
       "light_only": true,
       "deny": [
         "compile"

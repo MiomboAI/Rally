@@ -16,7 +16,7 @@ from tests.test_desk_dispatch import PROFILE, ROUTE
 from tools.dispatcher import real_proof, record, routes, scope, sync_local
 from tools.dispatcher.engine import Engine
 from tools.dispatcher.store import Store
-from tools.fh_adapters import dispatch_command
+from tools.rally_adapters import dispatch_command
 
 
 class ExecutionTests(unittest.TestCase):
@@ -83,7 +83,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertIn("model_reasoning_effort=ultra", command)
         self.assertNotIn("features.fast_mode=false", command)
         self.assertIn("--no-daemon", command)
-        self.assertIn(".fh-answer-" + run, command[-1])
+        self.assertIn(".rally-answer-" + run, command[-1])
         self.status = dict(run=run, admitted=True, entered=True, answer=42,
                            unit=scope.unit(run), cgroup="/" + scope.unit(run),
                            limits=scope.limits(self.job["mib"]))

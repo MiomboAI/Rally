@@ -19,7 +19,7 @@ receipt   ←──────────────           ↓
                                      ↓
                             reserve attempt and claim launch
                                      ↓
-                            recorder → permit → fh-run
+                            recorder → permit → rally-run
                                      ↓
                             interactive session in confinement
                                      ↓

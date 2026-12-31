@@ -14,9 +14,9 @@ import time
 from . import scope, trust
 from .layout import Layout
 if __package__.startswith("tools."):
-    from ..fh_adapters import ADAPTERS, dispatch_command, verify_support, saved_thread
+    from ..rally_adapters import ADAPTERS, dispatch_command, verify_support, saved_thread
 else:
-    from fh_adapters import ADAPTERS, dispatch_command, verify_support, saved_thread
+    from rally_adapters import ADAPTERS, dispatch_command, verify_support, saved_thread
 
 
 def verify_modes(settings, version, binary=None):

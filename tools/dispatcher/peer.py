@@ -70,7 +70,8 @@ class LocalRoutes(Routes):
 
     def recorded(self, node):
         return (desktop.pinned(node["launcher"]) and self.worker.is_file()
-                and self.launcher.resolve() == self.launcher.parent / "tools/fh_run.py"
+                and self.launcher.resolve() in (self.launcher.parent / "tools/rally_run.py",
+                                               self.launcher.parent / "tools/fh_run.py")
                 and self.worker.resolve() == self.worker and os.access(self.launcher, os.X_OK))
 
     def request(self, name, op, args=None, *, data=None, timeout=30, **kwargs):

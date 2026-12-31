@@ -8,9 +8,9 @@ import re
 import uuid
 
 if __package__.startswith("tools."):
-    from ..fh_adapters import ADAPTERS, DEFAULT_HARNESS, MAX_EFFORT, MODEL, SLUG, dispatch_command, validate_modes
+    from ..rally_adapters import ADAPTERS, DEFAULT_HARNESS, MAX_EFFORT, MODEL, SLUG, dispatch_command, validate_modes
 else:
-    from fh_adapters import ADAPTERS, DEFAULT_HARNESS, MAX_EFFORT, MODEL, SLUG, dispatch_command, validate_modes
+    from rally_adapters import ADAPTERS, DEFAULT_HARNESS, MAX_EFFORT, MODEL, SLUG, dispatch_command, validate_modes
 from . import mailbox, meter, scope
 from .placement import declared_pools, validate_requires
 from .rollout import validate_branch

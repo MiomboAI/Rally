@@ -8,9 +8,9 @@ import subprocess
 import time
 
 if __package__.startswith("tools."):
-    from ..fh_adapters import SLUG, dispatch_command, settings
+    from ..rally_adapters import SLUG, dispatch_command, settings
 else:
-    from fh_adapters import SLUG, dispatch_command, settings
+    from rally_adapters import SLUG, dispatch_command, settings
 from . import checkpoint, currency, desktop, layout, meter, packets, permit, record, scope
 from .placement import rank, selected_pool, validate_requires
 from .wire import invoke, remote
@@ -65,7 +65,7 @@ def vector(value):
 def recorded(config, node):
     path = Path(node.get("launcher") or "")
     return (vector(node.get("helper")) and vector(node.get("launch_helper"))
-            and vector(config.get("lane_record")) and path.is_absolute() and path.name == "fh-run"
+            and vector(config.get("lane_record")) and path.is_absolute() and path.name in ("rally-run", "fh-run")
             and ".." not in path.parts and "projects" not in path.parts)
 
 

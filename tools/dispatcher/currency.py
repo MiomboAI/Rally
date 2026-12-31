@@ -12,9 +12,9 @@ import time
 import urllib.request
 
 if __package__.startswith("tools."):
-    from ..fh_adapters import ADAPTERS, PACKAGES
+    from ..rally_adapters import ADAPTERS, PACKAGES
 else:
-    from fh_adapters import ADAPTERS, PACKAGES
+    from rally_adapters import ADAPTERS, PACKAGES
 
 TTL = 90
 

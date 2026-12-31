@@ -14,10 +14,10 @@ from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
-import fh_run
-import fh_sandbox
+import rally_run
+import rally_sandbox
 from dispatcher import permit, scope, worker
-from fh_adapters import ADAPTERS
+from rally_adapters import ADAPTERS
 
 
 class AdmissionTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class AdmissionTests(unittest.TestCase):
         self.binary.chmod(0o700)
         self.enterContext(patch.dict(os.environ, HOME=str(self.home), CLAUDE_CONFIG_DIR="",
                                      PATH=str(self.binary.parent) + os.pathsep + os.environ["PATH"]))
-        self.enterContext(patch.object(scope, "STATE", self.home / ".local/state/fh-lanes"))
+        self.enterContext(patch.object(scope, "STATE", self.home / ".local/state/rally-lanes"))
         self.enterContext(patch.object(scope, "group", return_value=Path(scope.unit(self.run_id))))
         self.enterContext(patch.object(Path, "cwd", return_value=self.work))
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
@@ -122,17 +122,17 @@ class AdmissionTests(unittest.TestCase):
             permit.verify_workspace(str(self.work), "other", mounts)
         permit.prepare(self.request)
         physical = self.work.resolve()
-        with patch.object(fh_run, "scratch_base", return_value=physical), \
-                patch.object(fh_run, "preflight"), patch.object(subprocess, "check_output", return_value="example"), \
+        with patch.object(rally_run, "scratch_base", return_value=physical), \
+                patch.object(rally_run, "preflight"), patch.object(subprocess, "check_output", return_value="example"), \
                 patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as launch:
-            self.assertEqual(fh_run.main(self.argv), 0)
+            self.assertEqual(rally_run.main(self.argv), 0)
         command = launch.call_args.args[0]
         self.assertEqual(command[command.index("-c") + 1], str(physical))
-        self.assertIn("FH_WORKDIR=" + str(physical), command)
+        self.assertIn("RALLY_WORKDIR=" + str(physical), command)
         flags = command[command.index("--run-id"):]
-        with patch.object(Path, "cwd", return_value=physical), patch.object(fh_sandbox, "enter",
+        with patch.object(Path, "cwd", return_value=physical), patch.object(rally_sandbox, "enter",
                 return_value={}) as enter, patch.object(os, "execvpe") as execute:
-            fh_sandbox.main(flags)
+            rally_sandbox.main(flags)
             execute.assert_called_once()
         self.assertEqual(enter.call_args.args[0].workshop, str(volume))
         self.assertTrue(permit.entered(self.run_id))
@@ -152,7 +152,7 @@ class AdmissionTests(unittest.TestCase):
         volume = self.mount("sample/worktrees")
         self.scratch.chmod(0o700)
         self.bind()
-        placement = fh_sandbox.write_set(self.home, "sample", self.scratch.resolve(),
+        placement = rally_sandbox.write_set(self.home, "sample", self.scratch.resolve(),
                                          mounts=self.request["mounts"])
         self.assertIn(str(volume), [g.path for g in placement.grants])
         self.assertNotIn(str(volume.parent), [g.path for g in placement.grants])
@@ -198,24 +198,24 @@ class AdmissionTests(unittest.TestCase):
 
     def test_failed_confinement_never_marks_entry_or_executes(self):
         self.bind()
-        with patch.object(fh_sandbox, "enter", side_effect=fh_sandbox.SandboxError("denied")) as enter, \
+        with patch.object(rally_sandbox, "enter", side_effect=rally_sandbox.SandboxError("denied")) as enter, \
                 patch.object(os, "execvpe") as execute:
-            self.assertEqual(fh_sandbox.main(self.flags), fh_sandbox.EXIT_REFUSED)
+            self.assertEqual(rally_sandbox.main(self.flags), rally_sandbox.EXIT_REFUSED)
             enter.assert_called_once()
             execute.assert_not_called()
         self.assertFalse(permit.entered(self.run_id))
 
     def test_launcher_pins_binary_and_environment_for_existing_terminal_server(self):
         permit.prepare(self.request)
-        with patch.object(fh_run, "scratch_base", return_value=self.work), \
-                patch.object(fh_run, "preflight"), \
+        with patch.object(rally_run, "scratch_base", return_value=self.work), \
+                patch.object(rally_run, "preflight"), \
                 patch.object(subprocess, "check_output", return_value="example"), \
                 patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as launch:
-            self.assertEqual(fh_run.main(self.argv), 0)
+            self.assertEqual(rally_run.main(self.argv), 0)
         launch.assert_called_once()
         command = launch.call_args.args[0]
         self.assertEqual(command[:3], ["systemd-run", "--user", "--scope"])
-        self.assertIn("--unit=fh-tmux-" + self.run_id + ".scope", command)
+        self.assertIn("--unit=rally-tmux-" + self.run_id + ".scope", command)
         self.assertIn("--expand-environment=no", command)
         self.assertEqual(command[command.index("tmux") - 1:command.index("tmux") + 2],
                          ["--", "tmux", "new-session"])
@@ -228,27 +228,27 @@ class AdmissionTests(unittest.TestCase):
     def test_launcher_refuses_binary_in_project_grant(self):
         permit.prepare(self.request)
         self.binary.rename(self.work / self.binary.name)
-        with patch.object(fh_run, "scratch_base", return_value=self.work), \
-                patch.object(fh_run, "preflight"), patch.dict(os.environ, PATH=str(self.work)), \
+        with patch.object(rally_run, "scratch_base", return_value=self.work), \
+                patch.object(rally_run, "preflight"), patch.dict(os.environ, PATH=str(self.work)), \
                 patch.object(subprocess, "check_output", return_value="example"), \
                 patch.object(subprocess, "run") as launch:
-            self.assertEqual(fh_run.main(self.argv), fh_run.EXIT_REFUSED)
+            self.assertEqual(rally_run.main(self.argv), rally_run.EXIT_REFUSED)
         launch.assert_not_called()
 
-    @unittest.skipUnless(fh_sandbox.landlock_abi() >= fh_sandbox.MIN_ABI, "kernel lacks Landlock")
+    @unittest.skipUnless(rally_sandbox.landlock_abi() >= rally_sandbox.MIN_ABI, "kernel lacks Landlock")
     def test_receipt_survives_real_landlock_in_child(self):
         self.bind()
         script = """
 import json, os, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-import fh_sandbox
+import rally_sandbox
 from dispatcher import permit, scope
 run, flags = sys.argv[2], json.loads(sys.argv[3])
 scope.group = lambda: Path(scope.unit(run))
-placement = fh_sandbox.write_set(Path.home(), "sample", Path.cwd() / "scratch")
+placement = rally_sandbox.write_set(Path.home(), "sample", Path.cwd() / "scratch")
 with permit.enter(run, flags):
-    fh_sandbox.enter(placement, os.environ, Path.home())
+    rally_sandbox.enter(placement, os.environ, Path.home())
     assert not permit.entered(run)
 """
         proc = subprocess.run([sys.executable, "-I", "-c", script, str(TOOLS), self.run_id, json.dumps(self.flags)],
@@ -256,7 +256,7 @@ with permit.enter(run, flags):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(permit.entered(self.run_id))
 
-    @unittest.skipUnless(fh_sandbox.landlock_abi() >= fh_sandbox.MIN_ABI, "kernel lacks Landlock")
+    @unittest.skipUnless(rally_sandbox.landlock_abi() >= rally_sandbox.MIN_ABI, "kernel lacks Landlock")
     def test_read_only_lane_denies_project_and_inputs_allows_own_return(self):
         result = scope.STATE / "returns" / self.run_id
         inputs = scope.STATE / "inputs" / self.run_id
@@ -268,11 +268,11 @@ with permit.enter(run, flags):
 import os, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-import fh_sandbox
-placement = fh_sandbox.write_set(Path.home(), "sample", sys.argv[2], run=sys.argv[3],
+import rally_sandbox
+placement = rally_sandbox.write_set(Path.home(), "sample", sys.argv[2], run=sys.argv[3],
                                  access="read-only", workspace=Path.cwd())
-env = fh_sandbox.enter(placement, os.environ, Path.home())
-inputs = Path(env["FH_INPUT_DIR"])
+env = rally_sandbox.enter(placement, os.environ, Path.home())
+inputs = Path(env["RALLY_INPUT_DIR"])
 assert (inputs / "data").read_text() == "unchanged"
 for path in (Path.cwd() / "changed", Path.cwd().parents[1] / "changed", inputs / "data"):
     try:
@@ -280,7 +280,7 @@ for path in (Path.cwd() / "changed", Path.cwd().parents[1] / "changed", inputs /
     except PermissionError:
         continue
     raise AssertionError("read-only grant failed")
-(Path(env["FH_RETURN_DIR"]) / "review.md").write_text("verified")
+(Path(env["RALLY_RETURN_DIR"]) / "review.md").write_text("verified")
 """
             proc = subprocess.run([sys.executable, "-I", "-c", script, str(TOOLS), scratch, self.run_id],
                                   cwd=self.work, timeout=15, capture_output=True, text=True)

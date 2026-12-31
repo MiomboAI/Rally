@@ -35,7 +35,7 @@ class NativeTerminal(unittest.TestCase):
         self.admission = root / "admission" / self.run
         self.admission.mkdir(mode=0o700, parents=True)
         native = dict(backend=desktop.USER_BACKEND, accounts=dict(mode="existing-user", worker_uid=501),
-                      launcher="/home/sample/.local/share/rally-tools/releases/" + "c"*40 + "/fh-run")
+                      launcher="/home/sample/.local/share/rally-tools/releases/" + "c"*40 + "/rally-run")
         limits = dict(desktop.LIMITS, uid_processes=100, processes=228)
         expected = dict(settings={"model": "sample"}, scope="worktree", version="1", input_digest=None)
         job = dict(order_id=self.task, project="sample", scope="worktree", harness="example", branch="branch",

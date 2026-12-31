@@ -24,8 +24,8 @@ class DedicatedCollector(unittest.TestCase):
         rev = "a" * 40
         release = self.home / ".local/share/rally-tools/releases" / rev
         (release / "tools").mkdir(parents=True)
-        (release / "tools/fh_run.py").touch(mode=0o700)
-        (release / "fh-run").symlink_to("tools/fh_run.py")
+        (release / "tools/rally_run.py").touch(mode=0o700)
+        (release / "rally-run").symlink_to("tools/rally_run.py")
         with (patch.object(Path, "home", return_value=self.home),
               patch.object(onboarding, "version", return_value=rev),
               patch.object(onboarding.mesh, "tailscale", return_value=dict(Self=device("node-a", "fixture-a")))):

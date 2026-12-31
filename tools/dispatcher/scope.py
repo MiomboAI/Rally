@@ -13,8 +13,16 @@ import uuid
 
 
 HERE = Path(__file__).resolve()
-TEMPLATE = HERE.parents[2] / "templates" / "fh-lane.scope.in"
-STATE = Path.home() / ".local" / "state" / "fh-lanes"
+TEMPLATE = HERE.parents[2] / "templates" / "rally-lane.scope.in"
+def _state_dir():
+    """Pre-rename fh-lanes state keeps serving until it is moved."""
+    base = Path.home() / ".local" / "state"
+    if (base / "rally-lanes").exists() or not (base / "fh-lanes").exists():
+        return base / "rally-lanes"
+    return base / "fh-lanes"
+
+
+STATE = _state_dir()
 MIB = 1024 * 1024
 CGROUPS = Path("/sys/fs/cgroup")
 
@@ -22,7 +30,7 @@ CGROUPS = Path("/sys/fs/cgroup")
 def unit(run):
     if not re.fullmatch("[0-9a-f]{32}", run):
         raise ValueError("invalid attempt identity")
-    return f"fh-lane-{run}.scope"
+    return f"rally-lane-{run}.scope"
 
 
 def validate_mib(mib):
@@ -272,7 +280,7 @@ def main(args):
             raise ValueError("pane received a different brief")
         rest.append(data.decode())
     command = rest[1:] if mode == "inside" else rest
-    sandbox = [sys.executable, "-I", str(HERE.parents[1] / "fh_sandbox.py"), "--run-id", run]
+    sandbox = [sys.executable, "-I", str(HERE.parents[1] / "rally_sandbox.py"), "--run-id", run]
     if command[:5] != sandbox:
         if mode != "inside":
             raise ValueError("expected an admitted sandbox")

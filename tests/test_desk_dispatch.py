@@ -18,14 +18,14 @@ from tools import dispatch
 from tools.dispatcher import checkpoint, observations, proof, record, routes, wire
 from tools.dispatcher.engine import Engine
 from tools.dispatcher.store import Store
-from tools.fh_adapters import ADAPTERS
+from tools.rally_adapters import ADAPTERS
 
 
 TOOL = Path(__file__).resolve().parents[1] / "tools" / "dispatch.py"
 PROFILE = dict(JOB, targets={"host-a": "/home/operator/projects/sample/worktrees/sample+example"},
                owner="operator", purpose="fixture", authorization="fixture", retry_authorization="fixture",
                branch="example", harness=next(iter(ADAPTERS)), model="example", files=["progress"])
-ROUTE = dict(NODE, helper=["fixture"], launch_helper=["guard"], launcher="/opt/tools/fh-run",
+ROUTE = dict(NODE, helper=["fixture"], launch_helper=["guard"], launcher="/opt/tools/rally-run",
              capabilities={"codex": "codex"}, worker="worker.py")
 
 
@@ -147,11 +147,11 @@ class DeskTests(unittest.TestCase):
                 reopened.db.close()
 
     def test_wire_captures_stderr(self):
-        with self.assertRaisesRegex(RuntimeError, "rc=125: fh-run: refusing to launch.*wrong branch"):
+        with self.assertRaisesRegex(RuntimeError, "rc=125: rally-run: refusing to launch.*wrong branch"):
             wire.invoke([sys.executable, "-c",
-                         "import sys; print('fh-run: refusing to launch: wrong branch', file=sys.stderr); sys.exit(125)"])
+                         "import sys; print('rally-run: refusing to launch: wrong branch', file=sys.stderr); sys.exit(125)"])
         node = dict(ROUTE, protocol="run")
-        response = b"RC=125\nSTDOUT:\nSTDERR:\nfh-run: refusing: wrong branch\n__END__"
+        response = b"RC=125\nSTDOUT:\nSTDERR:\nrally-run: refusing: wrong branch\n__END__"
         with patch.object(wire, "invoke", return_value=response), \
                 self.assertRaisesRegex(ValueError, "rc=125.*wrong branch"):
             wire.remote(node, "probe")

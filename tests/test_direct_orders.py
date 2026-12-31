@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.conformance_fixture import deployment, write_meter
-from tools import fh_adapters
+from tools import rally_adapters
 from tools.dispatcher import currency, intake, mailbox, packets, permit, record, reports, routes, scope, worker
 from tools.dispatcher import change_set, coding, orders, worktree_git
 from tools.dispatcher.engine import Engine
@@ -31,7 +31,7 @@ class DirectOrders(unittest.TestCase):
         self.source.mkdir()
         self.target = self.root / "worker"
         self.samples["node-a"]["projects_root"] = str(self.target / "projects")
-        self.enterContext(patch.object(scope, "STATE", self.target / ".local/state/fh-lanes"))
+        self.enterContext(patch.object(scope, "STATE", self.target / ".local/state/rally-lanes"))
         self.routes = routes.Routes(self.config)
         self.engine = Engine(self.store, self.routes, self.root)
         self.key = "a" * 32
@@ -226,7 +226,7 @@ class DirectOrders(unittest.TestCase):
                 subprocess.CompletedProcess([], 0, stdout=json.dumps(catalog)),
                 subprocess.CompletedProcess([], 0, stdout="fast_mode stable true")]):
             with self.assertRaisesRegex(ValueError, "cannot resume"):
-                fh_adapters.verify_support("fixture", self.order)
+                rally_adapters.verify_support("fixture", self.order)
 
     def test_real_proof_selects_only_the_target_workers_declared_pools(self):
         path = Path(self.config["pool_cache"])

@@ -37,7 +37,7 @@ does not imply a commit, publication or a clean worktree.
 ## State and retries
 
 Each worker keeps private state in
-`~/.local/state/fh-lanes/worktree-git/<project>/<worktree>/`. The `git/`
+`~/.local/state/rally-lanes/worktree-git/<project>/<worktree>/`. The `git/`
 directory contains the index, refs, logs and new objects. It reads existing
 objects from the canonical repository through a Git alternate. The worker
 keeps the original binding and a fixed inspection configuration outside

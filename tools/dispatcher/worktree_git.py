@@ -42,7 +42,11 @@ def _directory(path):
 def location(home, project, name):
     if not component(project) or not component(name):
         raise ValueError("invalid worktree identity")
-    return Path(home) / ".local/state/fh-lanes/worktree-git" / project / name
+    base = Path(home) / ".local/state"
+    state = base / "rally-lanes"
+    if not state.exists() and (base / "fh-lanes").exists():
+        state = base / "fh-lanes"
+    return state / "worktree-git" / project / name
 
 
 @dataclass(frozen=True)

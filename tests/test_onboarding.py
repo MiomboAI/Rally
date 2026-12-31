@@ -81,14 +81,14 @@ class Setup(unittest.TestCase):
             onboarding.initialize(self.home / "other", **self.options)
 
     def test_linux_checks_delegation_to_the_user_manager(self):
-        from tools import fh_sandbox
+        from tools import rally_sandbox
         user = self.home / "user-group"
         user.mkdir()
         (self.home / "cgroup.controllers").write_text("cpu memory pids")
         with (patch.object(doctor.scope, "CGROUPS", self.home),
               patch.object(doctor.subprocess, "check_output", return_value="/user-group\n"),
               patch.object(doctor, "command", return_value=True),
-              patch.object(fh_sandbox, "landlock_abi", return_value=fh_sandbox.MIN_ABI)):
+              patch.object(rally_sandbox, "landlock_abi", return_value=rally_sandbox.MIN_ABI)):
             for available, ok in (("cpu pids", False), ("memory pids cpu", True)):
                 (user / "cgroup.controllers").write_text(available)
                 report = doctor.Report()
@@ -114,8 +114,8 @@ class Setup(unittest.TestCase):
         revision = "a" * 40
         release = self.home / ".local/share/rally-tools/releases" / revision
         (release / "tools").mkdir(parents=True)
-        (release / "tools/fh_run.py").touch(mode=0o700)
-        (release / "fh-run").symlink_to("tools/fh_run.py")
+        (release / "tools/rally_run.py").touch(mode=0o700)
+        (release / "rally-run").symlink_to("tools/rally_run.py")
         for total in (2048, 4096, 8192, 9216, 16384, 32768):
             available = total - min(total // 4, 1024)
             with (self.subTest(total=total), patch.object(Path, "home", return_value=self.home),
@@ -251,13 +251,13 @@ class Setup(unittest.TestCase):
         self.state["Self"], self.state["Peer"]["one"] = self.state["Peer"]["one"], self.state["Self"]
         revision = "a" * 40
         release = self.home / ".local/share/rally-tools/releases" / revision
-        launcher = release / "fh-run"
-        binary = release / "tools/fh_run.py"
+        launcher = release / "rally-run"
+        binary = release / "tools/rally_run.py"
         binary.parent.mkdir(parents=True)
         binary.touch(mode=0o700)
         (release / "tools/dispatcher").mkdir()
         (release / "tools/dispatcher/worker.py").touch()
-        launcher.symlink_to("tools/fh_run.py")
+        launcher.symlink_to("tools/rally_run.py")
         cache = self.home / "meter.json"
         options = dict(harness="pi", pool="pool-a", meter=cache, slots=2, max_mib=16384)
         with (patch.object(Path, "home", return_value=self.home), patch.object(onboarding, "version", return_value=revision),
@@ -290,7 +290,7 @@ class Setup(unittest.TestCase):
     def test_native_doctor_inspects_enrollment_without_running_work(self):
         from tools.dispatcher import darwin
         node = dict(role="worker", os="Darwin", slots=1, native=dict(mode="existing-user", worker_uid=501),
-                    light_only=False, launcher=str(self.home / ".local/share/rally-tools/releases" / ("a"*40) / "fh-run"),
+                    light_only=False, launcher=str(self.home / ".local/share/rally-tools/releases" / ("a"*40) / "rally-run"),
                     capabilities={}, reserve_mib=100, max_mib=8192, max_load=1, ttl=90)
         with (patch("platform.system", return_value="Darwin"), patch.object(darwin, "authorize") as auth,
               patch.object(darwin, "executable") as tool, patch.object(darwin, "verify") as verify,

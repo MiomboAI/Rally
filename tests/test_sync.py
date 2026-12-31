@@ -10,7 +10,7 @@ from unittest.mock import patch
 from tests.test_dispatcher import JOB, NODE, SAMPLE
 from tools.dispatcher import observations, placement, sync, sync_local, sync_proof, worker
 from tools.dispatcher.store import Store
-from tools.fh_adapters import ADAPTERS
+from tools.rally_adapters import ADAPTERS
 
 
 class RegistrationTests(unittest.TestCase):

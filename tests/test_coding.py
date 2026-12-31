@@ -15,7 +15,7 @@ from tools.dispatcher import change_set, client, coding, mesh, orders, preflight
 class CodingTests(unittest.TestCase):
     def setUp(self):
         test_queue_workspace.QueueWorkspace.setUp(self)
-        self.enterContext(patch.object(scope, "STATE", self.home / ".local/state/fh-lanes"))
+        self.enterContext(patch.object(scope, "STATE", self.home / ".local/state/rally-lanes"))
         self.enterContext(patch.dict(os.environ, HOME=str(self.home), XDG_STATE_HOME=""))
         self.sender = self.home / "initiator"
         self.sender.mkdir()

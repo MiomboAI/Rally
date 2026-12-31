@@ -7,7 +7,7 @@ import sys
 import time
 
 from tools.dispatcher import sync_local
-from tools.fh_adapters import ADAPTERS
+from tools.rally_adapters import ADAPTERS
 
 
 def deployment(root):
@@ -17,7 +17,7 @@ def deployment(root):
             "mcp": {"registry": "sample/mcp.json", "table": "servers", "names": []}}
     node = dict(role="worker", os="Linux", ttl=90, slots=2, max_load=4, max_mib=2048,
                 reserve_mib=64, light_only=False, deny=[], launch_helper=["/example/guard"],
-                worker="/example/worker.py", launcher="/example/fh-run",
+                worker="/example/worker.py", launcher="/example/rally-run",
                 capabilities={harness: ADAPTERS[harness]}, sync={harness: view}, pool="pool-a")
     job = dict(project="sample", kind="compile", owner="operator", branch="sample",
                authorization="fixture", purpose="private purpose", heavy=False, replayable=False,
