@@ -69,6 +69,18 @@ class WorkflowTests(unittest.TestCase):
                 self.dispatch("start", plan=self.plan | bad)
         self.assertEqual([], list(self.sender.iterdir()))
 
+    def test_parallel_preview_does_not_promise_one_slot_twice(self):
+        self.plan["steps"].append(dict(id="service", kind="coding", task="Second private assignment"))
+        self.samples["node-a"]["pool"]["free"] = 1
+        result = self.dispatch("preview")
+        self.assertEqual(result["advisory_plan"]["solver"]["count"], 1, result)
+        self.assertEqual([row["ready"] for row in result["steps"]], [True, False])
+        self.assertEqual(result["steps"][1]["reason_codes"], ["batch_capacity"])
+        self.assertFalse(self.store.queue())
+        self.assertFalse(self.store.active())
+        self.assertEqual([], list(self.sender.iterdir()))
+        self.assertNotIn("private assignment", str(result))
+
     def test_preview_and_lost_acceptance_retry(self):
         requests = []
         call = self.network.call

@@ -223,6 +223,8 @@ Omit `--human` for JSON.
 | Compare tools, skills and MCP servers or review changes | [Fleet inventory](docs/inventory.md) |
 | Delegate and track related orders across workers | [Agent workflows](docs/orchestration.md) |
 | Run parallel edits, answer questions and inspect changes | [Private coding workflows](docs/coding.md) |
+| Plan parallel work and compare placement options | [Batch planning](docs/resources.md#plan-parallel-work) |
+| Check releases, provider meters and registration ownership | [Fleet checks](docs/fleet-checks.md) |
 | Set per-task memory and diagnose capacity | [Resources](docs/resources.md) |
 | Understand placement, trust and recovery | [Architecture](docs/architecture.md) |
 | Configure execution modes and local meters | [Worker guide](tools/dispatcher/README.md#workers) |

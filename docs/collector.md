@@ -64,6 +64,25 @@ or switches accounts. It leaves queued orders and running sessions in
 place. If recovery stalls, check roster ownership, the receiver's PATH
 and clock, and whether another collector holds the lock.
 
+### Run independent measurements
+
+Run provider checks independently when one timer covers several tools.
+Use `rally collect --measurement` for a single scheduled reading. It
+exits successfully for verified capacity **including zero**. The JSON
+for a measured exhaustion keeps `ok: false` and adds `measured: true`.
+A failed observation, sign-out or changing account still exits nonzero.
+Always run the other checks and combine their exit codes afterwards.
+Plain `rally collect` keeps its existing readiness exit status.
+
+On an opted-in receiver, concurrent placement checks can share one local
+refresh of a missing or stale active-login reading. Each caller waits up to
+one second. The collector checks the private roster and lock again. A
+running watcher retains priority. Demand checks back off from five seconds
+to one minute after repeated failures. They never extend a host probe's age
+or replace a sibling provider's measurement. A task for a different explicit
+harness skips the demand check. A changed account invalidates the reading,
+including its reset estimate. See [provider waits](requests.md#understand-a-provider-wait).
+
 ## Add active login to a worker with other harnesses
 
 Keep the existing `pool_cache`, `provider_cache` and `shares` for the

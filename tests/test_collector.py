@@ -388,3 +388,68 @@ for line in sys.stdin:
         self.path.chmod(0o644)
         with self.assertRaisesRegex(meter.PoolUnavailable, "not verified"):
             meter.configured(self.config, "pool-a", 90)
+
+    def test_measurement_exit_is_healthy_only_for_a_verified_reading(self):
+        self.activate()
+        row = dict(harness=collector.HARNESS, auth_state="signed_in", auth_verified=True,
+                   model_verified=True, model="sample", status="exhausted",
+                   windows=[dict(status="exhausted", pct_remaining=0, resets_at=time.time()+900)])
+        with contextlib.redirect_stdout(StringIO()) as out, patch.object(collector, "probe", return_value=row):
+            self.assertEqual(collector.run(self.config, self.config_path, watch=False, measurement=True), 0)
+        self.assertFalse(json.loads(out.getvalue())["ok"])
+        with self.assertRaisesRegex(meter.PoolUnavailable, "exhausted"):
+            meter.configured(self.config, "pool-a", 90)
+        with contextlib.redirect_stdout(StringIO()), patch.object(collector, "probe", side_effect=ValueError()):
+            self.assertEqual(collector.run(self.config, self.config_path, watch=False, measurement=True), 1)
+
+    def test_demand_refresh_joins_bursts_and_preserves_siblings_and_host_age(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.activate(recover_login=True)
+        now = time.time()
+        sibling = dict(id="pool-b", free=1)
+        sample = dict(pools={"pool-b": sibling}, at=now-17, unavailable_pools=[dict(id="pool-a")])
+        original = dict(samples={"node-a": sample})
+        wake, started, release = threading.Event(), threading.Event(), threading.Event()
+        refresh = collector.DemandRefresh(self.config, self.config_path, wake)
+
+        def probe(_):
+            started.set()
+            release.wait(4)
+            return dict(harness=collector.HARNESS, auth_state="signed_in", auth_verified=True,
+                        model_verified=True, model="sample", status="ok",
+                        windows=[dict(status="ok", pct_remaining=70, resets_at=now+900)])
+
+        with patch.object(collector, "probe", side_effect=probe) as checks, ThreadPoolExecutor(6) as executor:
+            callers = [executor.submit(refresh.snapshot, original, "node-a", timeout=4) for _ in range(6)]
+            self.assertTrue(started.wait(2))
+            pending = refresh.snapshot(original, "node-a", timeout=0)["samples"]["node-a"]
+            self.assertIn("refresh pending", pending["unavailable_pools"][0]["reason"])
+            release.set()
+            for caller in callers:
+                latest = caller.result()["samples"]["node-a"]
+                self.assertEqual(latest["pools"]["pool-a"]["quota_pct"], 70)
+                self.assertEqual(latest["pools"]["pool-b"], sibling)
+                self.assertEqual(latest["at"], now-17)
+                self.assertEqual(latest["unavailable_pools"], [])
+            self.assertTrue(wake.wait(1))
+            refresh.snapshot(original, "node-a")
+            self.assertEqual(checks.call_count, 1)
+        self.assertNotIn("pool-a", sample["pools"])
+
+    def test_failed_refresh_waits_and_never_reuses_an_old_allowance(self):
+        import threading
+
+        self.activate(recover_login=True)
+        wake = threading.Event()
+        refresh = collector.DemandRefresh(self.config, self.config_path, wake)
+        report = dict(samples={"node-a": dict(pools={"pool-a": dict(free=2)})})
+        with patch.object(collector, "probe", side_effect=collector.LoginChanged("private")) as checks:
+            for _ in range(3):
+                latest = refresh.snapshot(report, "node-a")["samples"]["node-a"]
+                self.assertFalse(latest["pools"])
+                self.assertIn("login changed", latest["unavailable_pools"][0]["reason"])
+                self.assertGreater(latest["provider_refresh_after"][collector.HARNESS], time.time())
+                self.assertNotIn("private", json.dumps(latest))
+            self.assertEqual(checks.call_count, 1)

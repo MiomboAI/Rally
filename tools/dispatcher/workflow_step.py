@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 
-from . import change_set, client, coding, mailbox, packets, rebalance, receipt_history
+from . import change_set, client, coding, mailbox, packets, provider_wait, rebalance, receipt_history
 from .workflow_plan import SETTINGS, LIMIT, fresh, matches, require, same
 
 
@@ -156,6 +156,8 @@ def advance(fd, network, home, context, key, fields, *, live=None):
         row, resume = status(network, context, address, fields)
     value = dict(address, generation=row["generation"], state=row["state"],
                  reason_codes=row.get("reason_codes", []), retry_at=row.get("retry_at"))
+    if row["state"] == "queued" and (info := provider_wait.public(row.get("provider_wait"))):
+        value["provider_wait"] = info
     if row["state"] not in ("running", "succeeded") or not row.get("verification"):
         return value
     if fields["kind"] == "review":

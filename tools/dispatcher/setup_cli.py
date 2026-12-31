@@ -58,7 +58,10 @@ def arguments(sub):
     doc.add_argument("--project", help="with --live, check the project checkout on each worker")
     doc.add_argument("--repo", help="with --project, select the canonical checkout by name")
     collect = sub.add_parser("collect", allow_abbrev=False, help="refresh local account and quota observations")
-    collect.add_argument("--watch", action="store_true", help="repeat every 30 seconds until interrupted")
+    mode = collect.add_mutually_exclusive_group()
+    mode.add_argument("--measurement", action="store_true",
+                      help="exit successfully for a verified exhausted reading, still reporting ok=false")
+    mode.add_argument("--watch", action="store_true", help="repeat every 30 seconds until interrupted")
 
 
 def run(config_path, *, action, **kwargs):

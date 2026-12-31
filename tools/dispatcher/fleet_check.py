@@ -1,0 +1,163 @@
+"""Inspect one release across workers without sending orders or installing anything."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import uuid
+
+from . import cli_views, inventory_discovery, mailbox, mesh, provider_wait, setup_cli, verify_local
+
+
+def arguments(sub):
+    for name, help_text in (("verify", "check worker releases, registrations and meter health"),
+                            ("pressure", "compare workload delays, stalls, peaks and memory failures"),
+                            ("reconcile", "preview receipt-owned skill and MCP updates")):
+        cmd = sub.add_parser(name, allow_abbrev=False, help=help_text)
+        scope = cmd.add_mutually_exclusive_group(required=True)
+        scope.add_argument("--fleet", action="store_true", help="include every roster member")
+        scope.add_argument("--target", help="inspect just this machine")
+        cmd.add_argument("--human", action="store_true", help="print a readable summary")
+        if name == "verify":
+            cmd.add_argument("--revision", help="expected full revision (defaults to this CLI)")
+        elif name == "reconcile":
+            cmd.add_argument("--apply", metavar="PLAN", help="apply this preview on one --target")
+
+
+def targets(network, target):
+    if target is not None and target not in network.members:
+        raise ValueError("unknown roster member")
+    return [target] if target else sorted(network.members)
+
+
+def gather(network, names, **options):
+    # Earlier workers reject extra inventory options without touching the order ledger.
+    key = uuid.uuid4().hex
+    message = dict(request=key, project="", body=dict(action="inventory", **options))
+    replies = network.gather(message, cursors=dict.fromkeys(names))
+    for name in names:
+        row = replies.get(name) or {}
+        if name not in network.workers:
+            yield name, "initiator-only", {}
+        elif row.get("unreachable") or not row:
+            yield name, "unreachable", {}
+        elif row.get("request") != key or row.get("destination") != name:
+            yield name, "unconfirmed", {}
+        elif "inventory_error" in row:
+            yield name, "denied-or-unsupported", {}
+        else:
+            yield name, "", row
+
+
+def _revision(value):
+    return value if isinstance(value, str) and verify_local.REVISION.fullmatch(value) else None
+
+
+def _field(value, choices):
+    if not isinstance(value, str) or value not in choices:
+        raise ValueError("invalid verification field")
+    return value
+
+
+def _worker(reply, expected, bundled):
+    """Recompute the verdict from the requested revision and bounded, allowlisted evidence."""
+    evidence = reply["verification"]
+    versions = {k: _revision(evidence[k]) for k in ("cli", "receiver", "launcher")}
+    aligned = all(v == expected for v in versions.values())
+    match = bool(bundled and evidence["bundled"] == bundled)
+    probe = _field(evidence["probe"], ("fresh", "stale", "unknown", "failed"))
+    links, meters, declarations = [], [], []
+    for key in ("links", "meters", "declarations"):
+        if not isinstance(evidence[key], list) or len(evidence[key]) > inventory_discovery.MAX_ROWS:
+            raise ValueError("invalid verification list")
+    for item in evidence["links"]:
+        target = _field(item["target"], ("release", "custom", "unknown"))
+        content = _field(item["content"], ("missing", "differs", "unknown", "matches"))
+        ownership = _field(item["ownership"], ("changed", "owned", "external", "unknown"))
+        revision = _revision(item.get("revision"))
+        ok = (target == "release" and revision == expected and content == "matches" and match
+              and ownership in ("owned", "external"))
+        links.append(dict(harness=inventory_discovery.display_name(item["harness"]), target=target,
+                          content=content, revision=revision, ownership=ownership, ok=ok,
+                          declared=item["declared"] is True))
+    for item in evidence["declarations"]:
+        declarations.append(dict(harness=inventory_discovery.display_name(item["harness"]),
+                                 current=item["current"] is True, matches=item["matches"] is True))
+    for item in evidence["meters"]:
+        state = _field(item["state"], ("measured", "exhausted", *provider_wait.CAUSES))
+        meters.append(dict(harness=inventory_discovery.display_name(item["harness"]), state=state))
+    ok = (aligned and match and evidence["complete"] is True and probe == "fresh"
+          and all(r["ok"] for r in links) and all(r["current"] and r["matches"] for r in declarations)
+          and bool(meters) and all(r["state"] in ("measured", "exhausted") for r in meters))
+    return dict(state="verified" if ok else "attention", **versions, release_ok=aligned, bundle_ok=match,
+                probe=probe, declarations=declarations, links=links, meters=meters,
+                complete=evidence["complete"] is True)
+
+
+def inspect(network, home, *, target=None, revision=None):
+    sender = _revision(setup_cli.version())
+    expected = sender if revision is None else _revision(revision)
+    if not expected:
+        raise ValueError("supply --revision with 40 lowercase hexadecimal digits")
+    # Read the skill included with this verifying CLI. Never accept a worker's own
+    # checksum alone as evidence of the expected contents.
+    bundled = None
+    if sender == expected:
+        bundled = verify_local.marker(Path(__file__).resolve().parents[1], Path("skills/rally"))
+    rows = {}
+    names = targets(network, target)
+    for name, status, reply in gather(network, names, verify=1):
+        if status == "initiator-only":
+            if name == network.name:
+                cli = verify_local.cli_revision(home)
+                rows[name] = dict(state="sender-verified" if sender == cli == expected else "attention", cli=cli)
+            else:
+                rows[name] = dict(state="sender-unchecked")
+        elif status:
+            rows[name] = dict(state=status)
+        else:
+            try:
+                rows[name] = _worker(reply, expected, bundled)
+            except (AttributeError, *mesh.ERRORS):
+                rows[name] = dict(state="unconfirmed")
+    unchecked = [n for n, row in rows.items() if row["state"] == "sender-unchecked"]
+    return dict(revision=expected, sender=sender, reference_available=bool(bundled), machines=rows,
+                unchecked=unchecked, ready=all(r["state"] in ("verified", "sender-verified") for r in rows.values()))
+
+
+def render(result):
+    rows, details = [], []
+    for name, row in result["machines"].items():
+        versions = [(row.get(k) or "")[:9] or "-" for k in ("cli", "receiver", "launcher")]
+        meters = ", ".join(m["harness"] + " " + m["state"] for m in row.get("meters", []))
+        rows.append((name, row["state"], *versions, row.get("probe"), meters))
+        if row.get("bundle_ok") is False:
+            details.append(f"{name}  Bundled skill could not be verified against this CLI.")
+        if row.get("complete") is False:
+            details.append(f"{name}  Registration checks incomplete.")
+        for r in row.get("declarations", []):
+            if not (r["current"] and r["matches"]):
+                details.append(f"{name}  {r['harness']}  Check the declaration and last probe.")
+        for r in row.get("links", []):
+            if not r["ok"]:
+                revision = (r["revision"] or r["target"])[:9]
+                details.append(f"{name}  {r['harness']}  Rally skill {revision}  {r['content']}  {r['ownership']}")
+    headings = ("MACHINE", "STATE", "CLI", "RECEIVER", "LAUNCHER", "PROBE", "METERS")
+    return "\n".join([f"Expected  {result['revision']}", *cli_views._table(headings, rows), *details])
+
+
+def run(network, home, *, action, human, target, fleet, **options):
+    if mailbox.local_project(home):
+        raise ValueError("run inventory commands outside a project sandbox")
+    if action == "pressure":
+        from . import pressure
+        result = pressure.history(network, target)
+        view = pressure.render
+    elif action == "reconcile":
+        from . import reconcile
+        result = reconcile.run(network, target=target, **options)
+        view = reconcile.render
+    else:
+        result = inspect(network, home, target=target, **options)
+        view = render
+    print(view(result) if human else json.dumps(result, indent=2))
+    return int(not result["ready"])

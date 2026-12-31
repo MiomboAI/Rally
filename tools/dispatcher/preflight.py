@@ -1,6 +1,6 @@
 """Read-only order assessment. Only placement labels leave the initiating machine."""
 
-from . import mailbox, orders, queue_reasons, resources, scope
+from . import collector, mailbox, orders, provider_wait, queue_reasons, resources, scope
 
 
 SETTINGS = ("harness", "model", "effort", "provider", "fast", "persistent")
@@ -42,6 +42,8 @@ def resolve(config, settings, now):
 def hint(key, project, order):
     fields = ("project", "repo", "kind", "requires", "heavy", "mib", "capture_changes", "base_commit")
     query = {k: order[k] for k in fields if k in order}
+    if order.get("harness", collector.HARNESS) != collector.HARNESS:
+        query["check_login"] = False
     if order.get("worktree"):
         query.update(worktree=order["worktree"], branch=order["branch"])
     return dict(request=key, project=project, body=dict(action="load", placement=True, **query))
@@ -124,6 +126,8 @@ def assess(load, order, floor_mib=0):
             reasons.append(row["settings_blocker"])
         for field in ("blocker", "workspace_blocker"):
             if row.get(field):
+                if field == "blocker" and row[field] in row.get("provider_blockers", {}).values():
+                    continue
                 waits.append(row[field])
         capacity = not waits
         usable = [p for p in matching if not _pool_exclusion(p)]
@@ -141,6 +145,8 @@ def assess(load, order, floor_mib=0):
         diagnostics = list(dict.fromkeys(reasons + waits))
         workers[name] = dict(ready=not reasons and not waits, mib=memory, reasons=diagnostics,
                              **queue_reasons.preview(row, diagnostics))
+        if info := provider_wait.details(diagnostics, usable, row, harness):
+            workers[name]["provider_wait"] = info
     target = min(eligible, key=eligible.get) if eligible else None
     report = dict(ready=bool(target and workers[target]["ready"]), target=target,
                   selection=_selection(eligible, target, order.get("target") == target),
@@ -165,7 +171,7 @@ def placement(load, order, floor_mib=0):
     return result
 
 
-def inspect(network, home, key, order):
+def inspect(network, home, key, order, *, evidence=None):
     """No outbox, prompt, packet or reservation for a preview."""
     project = mailbox.local_project(home)
     if project and order.get("project", project) != project:
@@ -180,6 +186,8 @@ def inspect(network, home, key, order):
         order = dict(order, **reports[target].get("order_settings", {}))
     else:
         reports = network.gather(query)
+    if evidence is not None:
+        evidence.update(reports)
     floor = orders.memory_floor_mib(network.config, order, project)
     result = assess(reports, order, floor)
     if target and "order_settings" in reports[target]:

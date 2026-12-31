@@ -11,7 +11,7 @@ import threading
 import time
 import traceback
 
-from . import (amend, client, currency, desktop, intake, mailbox, mesh, meter, orders, packets, preflight, record,
+from . import (amend, client, collector, currency, desktop, intake, mailbox, mesh, meter, orders, packets, preflight, provider_wait, record,
                reassignment, rebalance, resources, scope, setup_cli, supervision, sync, wire)
 from .engine import Engine
 from .routes import Routes
@@ -101,6 +101,8 @@ class LocalRoutes(Routes):
             sample["best_models"] = evidence["best_models"]
         except ValueError:
             pass
+        if refresh := getattr(self, "login_refresh", None):
+            sample["provider_refresh_after"] = refresh.refresh_after()
         # A shared account has disjoint worker allocations. Nobody borrows
         # another worker's share during a partition.
         for pool in sample.get("pools", {}).values():
@@ -155,6 +157,8 @@ def snapshot(store, name, report, node, default_mib=1024):
     state = ("unknown" if not isinstance(sessions, list) or not fresh else "full" if used >= slots
              else "busy" if used or store.queue() else "idle")
     blocker = sample.get("error")
+    if isinstance(blocker, str) and blocker.startswith("worker probe timed out"):
+        blocker = "worker probe timed out, receiver reachable but capacity unknown"
     if not blocker and not fresh:
         blocker = "worker probe stale or not yet complete"
     elif not blocker:
@@ -179,13 +183,15 @@ def snapshot(store, name, report, node, default_mib=1024):
         pools.append(dict(harness=p["harness"], model=p["model"], provider=p.get("provider"),
                           provider_slots=p.get("provider_slots", p["free"]), reserved=reserved,
                           worker_share=p.get("worker_share"), free=free,
-                          capacity_error=p.get("capacity_error"),
+                          capacity_error=p.get("capacity_error"), valid_until=p.get("until"),
                           blocker=currency.rejection(p["harness"], node, sample) or capacity, **quota))
         if "local_limit" in p:
             pools[-1]["local_limit"] = p["local_limit"]
     provider_blockers = {}
     for p in sample.get("unavailable_pools", []):
         reason = p["reason"]
+        if reason in ("pool capped", "pool exhausted") and "quota_until" in p and p["quota_until"] <= now:
+            reason = "pool window expired"
         if (reason == meter.SIGNED_OUT or reason.startswith("active login ")) and p.get("harness") in orders.ADAPTERS:
             harness = p["harness"]
             if not fresh or store.clock() >= p.get("until", 0):
@@ -193,6 +199,12 @@ def snapshot(store, name, report, node, default_mib=1024):
             update = currency.rejection(harness, node, sample)
             reason = f"{harness} {reason}" + (f", {update}" if update else "")
             provider_blockers[harness] = reason
+        if not (p.get("harness") and p.get("model")) and p.get("declared_for"):
+            declared = p["declared_for"]
+            for adapter in orders.ADAPTERS:
+                if declared == adapter or declared.startswith(adapter + "-"):
+                    provider_blockers.setdefault(adapter, reason)
+                    break
         if p.get("harness") and p.get("model"):
             pools.append(dict(harness=p["harness"], model=p["model"], provider=p.get("provider"),
                               free=0, blocker=reason, worker_share=p.get("worker_share"),
@@ -204,14 +216,19 @@ def snapshot(store, name, report, node, default_mib=1024):
         reasons = check_capabilities({"harness": pool["harness"]}, node, sample, now)
         if reasons:
             pool.update(free=0, capability_blocker=reasons[0], blocker=reasons[0])
-    if not blocker and not sample.get("pools") and provider_blockers:
-        blocker = ", ".join(provider_blockers.values())
+    if not blocker and not pools and len(provider_blockers) == 1:
+        # Keep the human load summary for single-provider workers. Placement
+        # consults the requested harness, even on an all-unavailable worker.
+        blocker = next(iter(provider_blockers.values()))
     return dict(machine=name, at=sample.get("at"), state=state, occupied=used, slots=slots,
                 launcher_revision=launcher_revision(node),
+                probe_until=sample["at"] + node["ttl"] if fresh else None,
+                pressure_shadow=sample.get("pressure_shadow") if fresh else None,
                 active=len(active), queued=len(store.queue()), load=sample.get("load"),
                 cpus=sample.get("cpus"), max_load=node["max_load"], reserve_mib=node["reserve_mib"],
                 available_mib=sample.get("available_mib"), pools=pools, blocker=blocker,
                 provider_blockers=provider_blockers,
+                provider_refresh_after=sample.get("provider_refresh_after", {}) if fresh else {},
                 pending_mib=pending,
                 spare_mib=max(0, (sample.get("available_mib") or 0) - node["reserve_mib"] - pending),
                 default_mib=default_mib, light_only=node.get("light_only") is not False,
@@ -243,6 +260,7 @@ class Destination:
         self.inputs = threading.Lock()
         self.inventory_lock = threading.Lock()
         self.report = {}
+        self.login_refresh = None
         self.intake_config = dict(config, nodes={k: {} for k in config["members"]})
 
     def stream(self, source, request, sock):
@@ -272,10 +290,10 @@ class Destination:
         except mesh.ERRORS:
             frames.send(sock, dict(error="The worker could not keep the terminal attached."))
 
-    def assess(self, store, job):
+    def assess(self, store, job, report=None):
         """Use the same local evidence and admission checks before committing the queue row."""
         node = self.config["node"]
-        samples = self.report.get("samples", {})
+        samples = (self.report if report is None else report).get("samples", {})
         reasons = []
         if self.name in samples:
             nodes = {self.name: node}
@@ -288,7 +306,8 @@ class Destination:
             reasons.append(problem)
         if reasons:
             return dict(blocker=", ".join(reasons), rejected={self.name: reasons},
-                        fallback="retrying placement on the selected worker each cycle")
+                        fallback="retrying placement on the selected worker each cycle",
+                        **provider_wait.queued(job, samples.get(self.name, {}), reasons, store.clock()))
         return {}
 
     def accept(self, source, request):
@@ -333,7 +352,10 @@ class Destination:
                     return dict(envelope, terminal_error=str(exc))
             if action == "load":
                 node = self.config["node"]
-                result = snapshot(store, self.name, self.report, node, self.config.get("default_mib", 1024))
+                report = self.report
+                if self.login_refresh and body.get("placement") and body.get("check_login", True):
+                    report = self.login_refresh.snapshot(report, self.name)
+                result = snapshot(store, self.name, report, node, self.config.get("default_mib", 1024))
                 result["receiver_revision"] = self.receiver_revision
                 if self.config.get("node", {}).get("os") == "Linux" and (
                         not result.get("launcher_revision") or result["launcher_revision"] == self.receiver_revision):
@@ -404,9 +426,13 @@ class Destination:
                     with self.inputs:
                         if not path.exists():
                             scope.atomic(path, request["bundle"])
+            report = self.report
+            if (action in ("submit", "adopt") and self.login_refresh
+                    and body.get("harness", collector.HARNESS) == collector.HARNESS):
+                report = self.login_refresh.snapshot(report, self.name)
             item = dict(body=body, at=store.clock())
             result = intake.respond(store, self.intake_config, source, project, key, item,
-                                    check=lambda job: self.assess(store, job),
+                                    check=lambda job: self.assess(store, job, report),
                                     automatic=transfer is not None or request.get("automatic") is True, transfer=transfer)
             if action in ("submit", "adopt") and "id" in result:
                 self.wake.set()
@@ -462,7 +488,8 @@ def serve(config, root, *, config_path=None):
         peer = Destination(config, network.name, root, LocalRoutes(config, root, network.name))
         with network.listen(peer.accept, stream=peer.stream) as listener:
             if config.get("recover_login") is True:
-                from . import collector
+                peer.login_refresh = collector.DemandRefresh(config, config_path, peer.wake)
+                peer.routes.login_refresh = peer.login_refresh
                 threading.Thread(target=collector.recover, args=(config, config_path), daemon=True).start()
             threading.Thread(target=peer.run, daemon=True).start()
             threading.Thread(target=deliver, args=(config,), daemon=True).start()

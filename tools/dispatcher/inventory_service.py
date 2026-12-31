@@ -35,6 +35,18 @@ def respond(peer, source, key, body, project):
     home = Path.home()
     node = peer.config["node"]
     with peer.inventory_lock:
+        if body == {"action": "inventory", "pressure": 1}:
+            from . import pressure
+            return dict(envelope, workloads=pressure.snapshot(peer))
+        if body == {"action": "inventory", "verify": 1}:
+            from . import verify_local
+            sample = peer.report.get("samples", {}).get(peer.name, {})
+            data = verify_local.inspect(home, peer.config, peer.receiver_revision, sample)
+            return dict(envelope, verification=data)
+        if body == {"action": "inventory", "reconcile": 1}:
+            from . import reconcile
+            sample = peer.report.get("samples", {}).get(peer.name, {})
+            return dict(envelope, inventory=reconcile.audit(home, node, read(home, node, sample)))
         if body == {"action": "inventory"}:
             sample = peer.report.get("samples", {}).get(peer.name, {})
             return dict(envelope, inventory=read(home, node, sample))
