@@ -73,7 +73,10 @@ an existing-login request.
    the probe reports `native_slots` equal to the configured slot count.
    Legacy workers support only one slot. An existing login requires
    fresh compiler evidence from a syntax-only C compilation with SDK
-   headers under the actual sandbox and limits. Keep the Mac
+   headers under the actual sandbox and limits. The probe uses the
+   default compiler and macOS SDK in the configured Xcode bundle directly
+   when both are present. Other layouts use SDK discovery through
+   `xcrun`. A failed compilation always blocks the probe. Keep the Mac
    initiator-only if checks fail. The native worker rejects destructive
    proof operations.
 5. To disable new work, pause incoming placements. Continue status

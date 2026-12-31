@@ -138,7 +138,7 @@ def compare(previews, *, now=None, **budget):
         choices[job] = [option for _, option in sorted(options, key=lambda pair: pair[0])]
         output[job] = dict(preflight=report["target"], harness=report["harness"], model=report["model"],
                            blocked=blocked, worker=None)
-    chosen, stats = packing.solve(choices, limits, **budget)
+    chosen, stats = packing.solve(choices, limits, penalties=penalties, **budget)
     used = dict.fromkeys(limits, 0)
     for job, option in chosen.items():
         for k, n in option.needs:

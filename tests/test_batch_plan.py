@@ -31,6 +31,17 @@ class PackingTests(unittest.TestCase):
             self.assertEqual((-len(picked), stats["cost"]), best)
             self.assertLessEqual(best, (-stats["greedy_count"], stats["greedy_cost"]))
 
+    def test_identical_jobs_with_overlapping_resources_still_need_search(self):
+        options = [packing.Option("both", 0, (("a", 1), ("b", 1))),
+                   packing.Option("first", 2, (("a", 1),)),
+                   packing.Option("second", 3, (("b", 1),))]
+        jobs = {n: options for n in range(3)}
+        picked, stats = packing.solve(jobs, {"a": 1, "b": 1})
+        self.assertTrue(stats["optimal"])
+        self.assertEqual(stats["greedy_count"], 1)
+        self.assertEqual({option.machine for option in picked.values()}, {"first", "second"})
+        self.assertEqual(stats["cost"], 5)
+
     def test_limits_keep_feasible_incumbent_without_claiming_optimality(self):
         option = packing.Option("a", 11, (("memory", 1),))
         jobs = {n: [option] for n in range(8)}
@@ -94,6 +105,30 @@ class BatchTests(unittest.TestCase):
             self.assertNotIn("j0", json.dumps(self.net.calls))
             if "target" in constrained:
                 self.assertEqual([n for n, _ in self.net.calls].count("node-b"), 1)
+
+    def test_identical_jobs_share_idle_workers_and_keep_greedy_comparison(self):
+        for name in self.net.workers:
+            row = machine(slots=32, spare_mib=32768)
+            row["pools"][0]["free"] = 32
+            self.net.machines[name] = row
+        result = self.plan(*[{}] * 32)
+        solver = result["solver"]
+        self.assertTrue(result["ready"])
+        self.assertEqual(set(solver["greedy"].values()), {"node-a"})
+        self.assertEqual([v["worker"] for v in result["jobs"].values()].count("node-a"), 16)
+        self.assertEqual(solver["greedy_cost"] - solver["cost"], (10000 // 32) * 16 * 16)
+        self.assertTrue(solver["optimal"])
+        self.assertEqual(solver["nodes"], 1)
+        self.assertEqual(len(self.net.calls), 2)
+
+    def test_spreading_never_overrides_a_pin_or_a_faster_snapshot(self):
+        for name in self.net.workers:
+            self.net.machines[name] = machine(slots=8, cpu_pct=5)
+        result = self.plan({}, dict(target="node-a"))
+        self.assertEqual([v["worker"] for v in result["jobs"].values()], ["node-b", "node-a"])
+        self.net.machines["node-b"].update(load=3.5, cpu_pct=95)
+        result = self.plan({}, {})
+        self.assertEqual([v["worker"] for v in result["jobs"].values()], ["node-a", "node-a"])
 
     def test_budget_floor_is_shared_and_exact_budget_wins(self):
         self.net.machines["node-a"].update(slots=8)

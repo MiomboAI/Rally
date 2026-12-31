@@ -73,6 +73,22 @@ def solve(choices, limits, *, penalties=None, node_limit=50000, seconds=0.25):
             stop = "node_limit" if nodes >= node_limit else "time_limit"
             return
         nodes += 1
+        # Identical independent jobs need no permutation search. Disjoint
+        # options each offer a prefix of slots at nondecreasing prices.
+        # Taking the cheapest next slot merges these lists optimally.
+        if not i and remaining > 1 and all(choices[j] == choices[jobs[0]] for j in jobs[1:]):
+            options = choices[jobs[0]]
+            keys = [k for o in options for k, _ in o.needs]
+            if len(set(keys)) == len(keys):
+                for job in jobs:
+                    option = min((o for o in options if available(o)), key=price, default=None)
+                    if option is None:
+                        break
+                    cost += price(option)
+                    take(job, option)
+                if (-len(picked), cost) < (-len(best), best_cost):
+                    best, best_cost = dict(picked), cost
+                return
         # Relax all competition between future jobs. Nonnegative marginal
         # penalties can only rise, so this is safe even for negative costs.
         minimum = cost

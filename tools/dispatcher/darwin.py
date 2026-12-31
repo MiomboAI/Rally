@@ -82,6 +82,19 @@ def executable(name):
     return str(binary)
 
 
+def _compiler():
+    """Avoid launching Xcode's SDK discovery on every desktop probe."""
+    developer = Path(seatbelt.DEVELOPER_DIR)
+    clang = developer / "Toolchains/XcodeDefault.xctoolchain/usr/bin/clang"
+    sdk = developer / "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+    header = sdk / "usr/include/sys/types.h"
+    if not clang.is_file() or not header.is_file():
+        return ["/usr/bin/xcrun", "--no-cache", "--sdk", "macosx", "clang"]
+    if not all(p.resolve(strict=True).is_relative_to(developer) for p in (clang, sdk, header)):
+        raise ValueError("unexpected developer tool location")
+    return [str(clang), "-isysroot", str(sdk), "-fno-modules"]
+
+
 def verify(native, *, compile_check=False):
     marker = authorize(native)
     executable("tmux")
@@ -91,10 +104,12 @@ def verify(native, *, compile_check=False):
     shared = desktop.existing_user(native["accounts"])
     compile_check = compile_check or shared
     limits = darwin_process.limits(darwin_process.snapshot()) if shared else desktop.LIMITS
-    command = ["/usr/bin/xcrun", "--no-cache", "--sdk", "macosx"]
-    command += ["clang", "-x", "c", "-fsyntax-only", "-"] if compile_check else ["--show-sdk-path"]
+    if compile_check:
+        command = _compiler() + ["-x", "c", "-fsyntax-only", "-"]
+    else:
+        command = ["/usr/bin/xcrun", "--no-cache", "--sdk", "macosx", "--show-sdk-path"]
     child = seatbelt.start(command, marker, env, probe=True, limits=limits)
-    child.communicate(b"#include <stddef.h>\nsize_t example(void) { return 1; }\n" if compile_check else b"")
+    child.communicate(b"#include <sys/types.h>\nsize_t example(void) { return 1; }\n" if compile_check else b"")
     if child.returncode != 0:
         raise ValueError("native SDK unavailable in sandbox")
     result = dict(native=native, verified_limits=limits)

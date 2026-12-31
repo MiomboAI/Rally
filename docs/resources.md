@@ -166,9 +166,12 @@ into extra slots. If readings disagree, the planner uses the more
 restrictive capacity. Each task still needs fresh admission at launch.
 
 First maximize the number that fit. Then prefer more resource headroom
-and spread work across free slots. For example, a flexible review can move
-to a laptop so a desktop with one free slot can run a pinned build.
-Branch and bound starts with a feasible greedy plan. It stops after
+and spread work across free slots. Each additional job on the same
+machine costs more, with a larger increase when fewer slots are free.
+A flexible review can move to a laptop so a desktop with one free
+slot can run a pinned build. Identical jobs with independent machine
+budgets take the cheapest successive slots without searching permutations.
+Other batches use branch and bound with a feasible greedy plan. It stops after
 50,000 search nodes or 250 ms of search time and reports `optimal: false`
 if it hit a limit. Network checks run before this budget. A workflow uses
 the result only to preview its independent first steps. The ordinary peer
