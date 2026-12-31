@@ -19,6 +19,27 @@ def _value(v):
     return type(v) in (int, float) and 0 <= v < 2**63
 
 
+def valid_until(row, key, now):
+    """Legacy peers omit deadlines. Reject malformed or expired supplied ones."""
+    return key not in row or _value(row[key]) and row[key] > now
+
+
+def drains(attempts):
+    """Count subsets of existing reservations. Never infer exit from a missing session."""
+    cancelled = sum(a.get("cancelled") is True for a in attempts)
+    completed = sum(a.get("finished") is not None and not a.get("cancelled") for a in attempts)
+    return dict(draining=cancelled + completed, cancelled_draining=cancelled)
+
+
+def public_drains(row, total):
+    """Only forward coherent counts, including zero, from peers that report them."""
+    held, draining, cancelled = row.get(total), row.get("draining"), row.get("cancelled_draining")
+    if (all(type(v) is int for v in (held, draining, cancelled))
+            and 0 <= cancelled <= draining <= held < 2**53):
+        return dict(draining=draining, cancelled_draining=cancelled)
+    return {}
+
+
 def public_sample(sample):
     """Never forward raw counters or command output from the worker."""
     return {k: sample[k] for k in (*PERCENTAGES, *MEMORY)

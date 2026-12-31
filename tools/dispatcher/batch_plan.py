@@ -1,4 +1,4 @@
-"""Advisory batch placement. This module has no submission, reservation or retry path."""
+"""Plan a batch without submission, reservation or retry side effects."""
 from __future__ import annotations
 
 from contextlib import nullcontext
@@ -55,13 +55,13 @@ def validate(data, workers):
     return jobs
 
 
-def _capacity(samples, order, report, now):
+def capacity(samples, order, report, now):
     """Intersect independent observations. Never add overlapping pool counts or percentages."""
-    slots, memory, capacity = [], [], []
+    slots, memory, provider_slots = [], [], []
     for row in samples:
         if (row.get("state") not in ("idle", "busy") or row.get("unreachable") or row.get("stale_at")
                 or not sync.fresh(row.get("at"), now, 90)
-                or "probe_until" in row and not _valid(row["probe_until"], now)
+                or not resources.valid_until(row, "probe_until", now)
                 or any(type(row.get(k)) is not int or row[k] < 0 for k in ("slots", "occupied", "spare_mib"))
                 or not placement.number(row.get("max_load"))
                 or placement.load_blocker(row.get("load"), row["max_load"])
@@ -77,15 +77,11 @@ def _capacity(samples, order, report, now):
         elif report["harness"] == "pi" and len({p.get("provider") for p in pools}) != 1:
             return None  # The receiver would need a provider selection.
         free = [p["free"] for p in pools if type(p.get("free")) is int and p["free"] > 0 and not p.get("blocker")
-                and all(_valid(p[k], now) for k in ("valid_until", "quota_until") if k in p)]
+                and all(resources.valid_until(p, k, now) for k in ("valid_until", "quota_until"))]
         if not free:
             return None
-        capacity.append(max(free))
-    return min(slots), min(memory), min(capacity)
-
-
-def _valid(deadline, now):
-    return placement.number(deadline) and deadline > now
+        provider_slots.append(max(free))
+    return min(slots), min(memory), min(provider_slots)
 
 
 def compare(previews, *, now=None, **budget):
@@ -113,7 +109,7 @@ def compare(previews, *, now=None, **budget):
             if not result["ready"]:
                 blocked[name] = result["reason_codes"]
                 continue
-            available = _capacity(samples[name], order, report, now)
+            available = capacity(samples[name], order, report, now)
             if not available:
                 blocked[name] = ["inconsistent_or_expired"]
                 continue

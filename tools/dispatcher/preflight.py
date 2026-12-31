@@ -1,5 +1,8 @@
 """Read-only order assessment. Only placement labels leave the initiating machine."""
 
+from concurrent.futures import ThreadPoolExecutor
+import time
+
 from . import collector, mailbox, orders, provider_wait, queue_reasons, resources, scope
 
 
@@ -49,6 +52,37 @@ def hint(key, project, order):
     return dict(request=key, project=project, body=dict(action="load", placement=True, **query))
 
 
+def probe(network, query, order, *, target=None):
+    """Recheck only a matching provider that expired in transit or is still refreshing."""
+    reports = {target: network.query(target, query)} if target else network.gather(query)
+    now = time.time()
+    harness = order.get("harness", collector.HARNESS)
+
+    def due(row):
+        if (row.get("state") not in ("idle", "busy", "full") or row.get("unreachable")
+                or row.get("stale_at") or not resources.valid_until(row, "probe_until", now)):
+            return False
+        reason = row.get("provider_blockers", {}).get(harness, "")
+        if "active login refresh pending" in reason:
+            return True
+        for pool in row.get("pools", []):
+            if (pool.get("harness") == harness
+                    and (not order.get("provider") or pool.get("provider") == order["provider"])
+                    and (not order.get("model") or pool.get("model") == order["model"])
+                    and any(not resources.valid_until(pool, k, now) for k in ("quota_until", "valid_until"))):
+                return True
+        return False
+
+    retry = [name for name, row in reports.items() if due(row)]
+    if retry:
+        # One bounded follow-up per affected peer. Replace the whole reading
+        # so a fresh allowance can never validate an old host or workspace.
+        with ThreadPoolExecutor() as pool:
+            again = pool.map(lambda name: network.query(name, query), retry)
+            reports = {**reports, **dict(zip(retry, again))}
+    return reports
+
+
 def _budget(order, report, floor_mib):
     """Older workers advertise just their default. Never shrink it to the floor."""
     if "mib" in order:
@@ -69,8 +103,9 @@ def _pool_exclusion(pool):
         return reason if reason.startswith("worker share is zero") else "worker share is zero"
 
 
-def assess(load, order, floor_mib=0):
+def assess(load, order, floor_mib=0, *, now=None):
     """Choose the model first, even when all pools offering it are full."""
+    now = time.time() if now is None else now
     candidates = {name: row for name, row in load.items() if row.get("state") in ("idle", "busy", "full")}
     compatible = orders.compatible_harnesses(order)
     choices = [(name, pool) for name, row in candidates.items() for pool in row.get("pools", [])
@@ -96,6 +131,10 @@ def assess(load, order, floor_mib=0):
             continue
         matching = [p for n, p in choices if n == name and (p["harness"], p["model"]) == (harness, model)]
         reasons, waits = [], []
+        # An older reply can expire in transit or while other peers answer.
+        # Do the same check on a pending outbox retry as on its first send.
+        if row.get("unreachable") or row.get("stale_at") or not resources.valid_until(row, "probe_until", now):
+            reasons.append("stale or missing probe")
         if (order.get("capture_changes") or order.get("base_commit")) and (
                 row.get("coding_version") != 1 or row.get("os") != "Linux"):
             reasons.append("work kind unavailable: private change capture")
@@ -131,21 +170,25 @@ def assess(load, order, floor_mib=0):
                 waits.append(row[field])
         capacity = not waits
         usable = [p for p in matching if not _pool_exclusion(p)]
-        ready = any(p.get("free", 0) > 0 and not p.get("blocker") for p in usable)
+        current = [p for p in usable if resources.valid_until(p, "valid_until", now)
+                   and resources.valid_until(p, "quota_until", now)]
+        ready = any(p.get("free", 0) > 0 and not p.get("blocker") for p in current)
         if not matching:
             reasons.append(row.get("provider_blockers", {}).get(harness) or "no pool for the selected harness and model")
         elif not usable:
             reasons.extend(_pool_exclusion(p) for p in matching)
+        elif not current:
+            reasons.append("provider observation stale")
         elif not ready:
-            waits.extend(p.get("blocker") or "no free provider slots" for p in usable)
+            waits.extend(p.get("blocker") or "no free provider slots" for p in current)
         if not reasons:
-            cost = resources.score(row, usable, memory, order.get("heavy", False))
+            cost = resources.score(row, current, memory, order.get("heavy", False), now=now)
             eligible[name] = (not (ready and capacity), not ready, not capacity, cost,
                               row["queued"], row["occupied"], row.get("load") or 0, name)
         diagnostics = list(dict.fromkeys(reasons + waits))
         workers[name] = dict(ready=not reasons and not waits, mib=memory, reasons=diagnostics,
                              **queue_reasons.preview(row, diagnostics))
-        if info := provider_wait.details(diagnostics, usable, row, harness):
+        if info := provider_wait.details(diagnostics, current, row, harness, now=now):
             workers[name]["provider_wait"] = info
     target = min(eligible, key=eligible.get) if eligible else None
     report = dict(ready=bool(target and workers[target]["ready"]), target=target,
@@ -182,10 +225,9 @@ def inspect(network, home, key, order, *, evidence=None):
         if target not in network.workers:
             raise ValueError("select an enrolled execution worker")
         query["body"]["resolve_settings"] = {k: order[k] for k in SETTINGS if k in order}
-        reports = {target: network.query(target, query)}
+    reports = probe(network, query, order, target=target)
+    if target:
         order = dict(order, **reports[target].get("order_settings", {}))
-    else:
-        reports = network.gather(query)
     if evidence is not None:
         evidence.update(reports)
     floor = orders.memory_floor_mib(network.config, order, project)

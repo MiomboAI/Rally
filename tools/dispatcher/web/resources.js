@@ -30,6 +30,12 @@ const resources = (() => {
         <span class="ellipsis">${esc(label(p))}</span><strong>${esc(left)}</strong></span>`;
     }).join("") || "—";
   }
+  function draining(m, row) {
+    if (!current(m) || !row.draining) return [];
+    const cancelled = row.cancelled_draining;
+    return [["Awaiting exit",row.draining+" included in reserved"],
+      ["Cancelled / completed",cancelled+" / "+(row.draining-cancelled)]];
+  }
   function subscriptions(m) {
     return (m.pools||[]).map(p=>{
       const left = quota(m,p);
@@ -46,7 +52,7 @@ const resources = (() => {
          ["Fresh until",p.quota_until ? stamp(p.quota_until) : null]];
       return section(label(p),[["Model",p.model],...windows,
         ["Provider slots",p.provider_slots],["Local slot limit",p.local_limit],["Worker allocation",p.worker_share],
-        ["Reserved",p.reserved],[p.local_limit==null?"Available slots":"Available local slots",
+        ["Reserved",p.reserved],...draining(m,p),[p.local_limit==null?"Available slots":"Available local slots",
           offering(m) && current(m) && !dated && !p.blocker ? p.free : "—"],
         ["Blocker",p.blocker],["Advisory",p.registration_warning],
         ["Installed",m.current?.[p.harness]],["Latest",m.latest?.[p.harness]]]);
@@ -57,7 +63,8 @@ const resources = (() => {
     const rows = machines.map(([name,m])=>{
       const worker = role(m)==="Worker";
       const values = [
-        capacity(m),quantity(m.queued),percent(m.cpu_pct),pair(m.load,m.max_load),
+        capacity(m)+(m.draining && current(m) ? '<span class="sub amber">'+esc(m.draining)+' awaiting exit</span>' : ""),
+        quantity(m.queued),percent(m.cpu_pct),pair(m.load,m.max_load),
         size(m.spare_mib),size(m.swap_used_mib),allowances(m)
       ];
       const cells = values.map((value,i)=>
@@ -128,7 +135,7 @@ const resources = (() => {
   function readings(m) {
     if (!current(m)) return "";
     return section("Capacity",[
-      ["Sessions",pair(m.occupied,m.slots)],["Running or reserved",m.active],["Queued",m.queued],
+      ["Sessions",pair(m.occupied,m.slots)],["Reserved",m.active],...draining(m,m),["Queued",m.queued],
       ["Logical CPUs",m.cpus],["CPU busy",percent(m.cpu_pct)],["Load / limit",pair(m.load,m.max_load)],
       ["Stall time · 1 min",pressure(m)],["RAM available",pair(m.available_mib,m.total_mib,size)],
       ["Swap used",pair(m.swap_used_mib,m.swap_total_mib,size)],

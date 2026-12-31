@@ -129,7 +129,7 @@ def exchange(fd, network, home, address, key, fields, row, resume, live):
     return dict(state="question", question=question)
 
 
-def advance(fd, network, home, context, key, fields, *, live=None):
+def advance(fd, network, home, context, key, fields, *, live=None, batch=None):
     # An observed successful exit cannot be retried or moved. Keep that
     # result usable after its worker goes offline. Follow-ups always recheck
     # the live receipt, saved session and checkout separately.
@@ -147,7 +147,7 @@ def advance(fd, network, home, context, key, fields, *, live=None):
         address = route(fd, network, live["origin"], original)
         row, resume = status(network, context, address, original)
     else:
-        receipt = client.send(network, home, key, dict(fields, action="submit"))
+        receipt = client.send(network, home, key, dict(fields, action="submit"), batch=batch)
         if receipt.get("pending"):
             return dict(state="pending", reason_codes=receipt.get("reason_codes") or ["delivery"])
         if receipt.get("error") or receipt.get("withdrawn"):

@@ -66,7 +66,7 @@ def _current(fd, key, receipt):
 
 def _destination(network, key, project, order, current, visited, saved=None):
     """Only a currently blocked owner and a ready, compatible peer justify release."""
-    reports = network.gather(preflight.hint(key, project, order))
+    reports = preflight.probe(network, preflight.hint(key, project, order), order)
     if not reports.get(current, {}).get("can_reassign"):
         return None
     plan = preflight.assess(reports, order)

@@ -156,6 +156,11 @@ the [CLI](requests.md#correct-a-queued-task) on its sending machine.
 
 Open **Machines** and select that worker.
 
+- Check **Awaiting exit** for reservations held after cancellation or
+  completion. This count is included in **Reserved**. For example, if
+  a worker has 8 slots reserved and 3 awaiting exit, the other 5 are
+  starting or running. A provider can be full even when the machine
+  still has spare RAM. See the matching subscription for its own counts.
 - Compare **Sessions** with the host limit and the one-minute **Load**
   with its own limit. CPU busy time is a separate percentage. Workers
   that track stall time also report how often tasks waited for CPU,

@@ -1,4 +1,4 @@
-"""Small bounded 0–1 integer programs for a single advisory placement batch."""
+"""Small bounded 0–1 integer programs for a single placement batch."""
 from __future__ import annotations
 
 from dataclasses import dataclass

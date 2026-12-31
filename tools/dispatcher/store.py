@@ -115,7 +115,9 @@ class Store:
         attempts = self.rows("""SELECT * FROM attempt
             WHERE finished IS NULL OR run IN (SELECT run FROM draining)""")
         for attempt in attempts:
-            targets = self.get(attempt["task"])["job"]["targets"]
+            task = self.get(attempt["task"])
+            attempt["cancelled"] = task["state"] == "cancelled"
+            targets = task["job"]["targets"]
             if isinstance(targets, dict):
                 attempt["workspace"] = targets.get(attempt["machine"])
         return attempts
