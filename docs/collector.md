@@ -200,7 +200,9 @@ rally preflight --project sample --target node-a --harness pi \
   A zero reading still identifies the model and the blocking reset.
 * Readings expire at the first reset or after the shortest of 90 seconds,
   `provider_ttl` and `node.ttl`. A changed login file invalidates the
-  reading. A reset always requires a new check.
+  reading. A reset always requires a new check. The provider can report
+  an unused window with zero usage and no reset time. Rally accepts that
+  reading only until its normal expiry and leaves the reset time blank.
 * Concurrent preflights and submissions share a refresh. A caller waits
   up to four seconds per attempt. A slow request can finish in the
   background. Repeated failures back off from five to sixty seconds.

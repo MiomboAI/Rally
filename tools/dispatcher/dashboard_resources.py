@@ -27,6 +27,9 @@ def numbers(row, names):
 def quota(row):
     """Keep internally consistent evidence as of its reading, including dated history."""
     values = numbers(row, QUOTA)
+    for prefix in ("quota", "weekly"):
+        if row.get(prefix + "_idle") is True and prefix + "_resets_at" not in row:
+            values[prefix + "_idle"] = True
     return public_quota(values, now=values.get("quota_at", 0))
 
 

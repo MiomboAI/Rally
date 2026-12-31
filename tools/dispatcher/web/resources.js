@@ -40,10 +40,12 @@ const resources = (() => {
     return (m.pools||[]).map(p=>{
       const left = quota(m,p);
       const dated = left==="Stale" || left==="Undated";
-      const weekly = !dated && left!=="—" && measured(p.quota_until) && measured(p.quota_resets_at)
-        && p.quota_resets_at>=p.quota_until
+      const validWindow = (reset,idle,amount) => idle===true ? amount===100 && reset===undefined :
+        measured(reset) && reset>=p.quota_until;
+      const weekly = !dated && left!=="—" && measured(p.quota_until)
+        && validWindow(p.quota_resets_at,p.quota_idle,p.quota_pct)
         && measured(p.weekly_pct) && p.weekly_pct>=p.quota_pct && p.weekly_pct<=100
-        && measured(p.weekly_resets_at) && p.weekly_resets_at>=p.quota_until;
+        && validWindow(p.weekly_resets_at,p.weekly_idle,p.weekly_pct);
       const windows = left==="—" ? [["Quota remaining","Unreported"]] :
         [[weekly?"Lowest remaining":"Quota remaining",dated && measured(p.quota_pct) ? left+" · last value "+percent(p.quota_pct) : left],
          ["Window resets",stamp(p.quota_resets_at)],

@@ -79,14 +79,28 @@ def configured(config, ttl, now, *, include_quota):
         if (not isinstance(windows, list) or len(windows) != 2
                 or {w["window_minutes"] for w in windows} != {300, 10080}):
             deny(UNKNOWN)
+        timed = []
         for window in windows:
-            pct, reset = window["pct_remaining"], window["resets_at"]
-            if (not number(pct) or pct > 100 or not number(reset) or reset >= 253402300800
+            pct = window["pct_remaining"]
+            if (not number(pct) or pct > 100 or type(window["window_minutes"]) is not int
                     or window["status"] != ("exhausted" if pct == 0 else "ok")):
+                deny(UNKNOWN)
+            if window.get("idle") is True:
+                if pct != 100 or "resets_at" in window:
+                    deny(UNKNOWN)
+                continue
+            reset = window["resets_at"]
+            if not number(reset) or reset >= 253402300800:
                 deny(UNKNOWN)
             if reset <= now:
                 deny(STALE)
-        summary = meter._quota_summary(windows, at, at + ttl, now)
+            timed.append(window)
+        # Untimed windows are verified full. They cannot be tighter than
+        # any timed window. No timer means only the observation TTL applies.
+        summary = (meter._quota_summary(timed, at, at + ttl, now) if timed else
+                   dict(quota_pct=100, quota_idle=True, quota_at=at, quota_until=at + ttl))
+        if any(w["window_minutes"] == 10080 and w.get("idle") is True for w in windows):
+            summary.update(weekly_pct=100, weekly_idle=True)
         exhausted = summary["quota_pct"] == 0
         if row.get("status") != ("exhausted" if exhausted else "ok") or "weekly_pct" not in summary:
             deny(UNKNOWN)

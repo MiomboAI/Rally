@@ -83,10 +83,19 @@ def windows(data, now):
                 or unit in found or type(limit.get("number")) is not int or limit["number"] != MINUTES[unit][0]):
             raise Unavailable("quota")
         used, reset = limit.get("percentage"), limit.get("nextResetTime")
-        if not number(used) or used > 100 or type(reset) is not int or not now < reset / 1000 < 253402300800:
+        if not number(used) or used > 100:
             raise Unavailable("quota")
-        found[unit] = dict(status="exhausted" if used == 100 else "ok", pct_remaining=100 - used,
-                           resets_at=reset / 1000, window_minutes=MINUTES[unit][1])
+        window = dict(status="exhausted" if used == 100 else "ok", pct_remaining=100 - used,
+                      window_minutes=MINUTES[unit][1])
+        # After a reset the provider reports zero usage without a running
+        # timer. A missing timer on a used window is never valid.
+        if used == 0 and "nextResetTime" not in limit:
+            window["idle"] = True
+        elif type(reset) is int and now < reset / 1000 < 253402300800:
+            window["resets_at"] = reset / 1000
+        else:
+            raise Unavailable("quota")
+        found[unit] = window
     if found.keys() != MINUTES.keys():
         raise Unavailable("quota")
     return [found[unit] for unit in MINUTES]

@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 
 from tests import test_queue_management
-from tools.dispatcher import collector, glm, glm_probe, meter, orders, placement, preflight, refresh, verify_local
+from tools.dispatcher import (collector, dashboard_resources, glm, glm_probe, meter, orders,
+                              placement, preflight, refresh, resources, verify_local)
 
 
 def reply(now, short=30, week=40):
@@ -85,6 +86,20 @@ class Probe(unittest.TestCase):
                 glm_probe.probe(Path.cwd())
         self.assertEqual(self.https.return_value.request.call_count, 7)
         self.assertEqual(self.https.return_value.close.call_count, 7)
+
+    def test_only_an_unused_window_can_omit_a_reset_time(self):
+        now = time.time()
+        payload = reply(now, short=0)
+        short = payload["data"]["limits"][0]
+        del short["nextResetTime"]
+        self.assertEqual(glm_probe.windows(payload, now)[0],
+                         dict(status="ok", pct_remaining=100, idle=True, window_minutes=300))
+        for change in (dict(percentage=1), dict(percentage=100), dict(nextResetTime=None),
+                       dict(nextResetTime=False), dict(nextResetTime=0)):
+            with self.subTest(change=change), self.assertRaises(glm_probe.Unavailable):
+                modified = reply(now)
+                modified["data"]["limits"][0] = short | change
+                glm_probe.windows(modified, now)
 
     def test_require_complete_consistent_nonexpired_windows(self):
         now = time.time()
@@ -168,6 +183,42 @@ class GLMWorker(unittest.TestCase):
             self.assertEqual(orders.provider_evidence(self.cfg, time.time())["best_models"]["pi"], glm.MODEL)
             with self.assertRaisesRegex(meter.PoolUnavailable, "stale"):
                 self.read(result.quota["quota_until"])
+
+    def test_new_window_is_usable_only_for_the_observation_lifetime(self):
+        now = time.time()
+        row = observation(0, 86)
+        data = reply(now, short=0, week=86)
+        del data["data"]["limits"][0]["nextResetTime"]
+        row["windows"] = glm_probe.windows(data, now)
+        self.write(row)
+        verified = self.read()
+        self.assertEqual(verified["quota_pct"], 14)
+        self.assertEqual(verified["quota_resets_at"], verified["weekly_resets_at"])
+        self.assertEqual(verified["until"], verified["at"]+90)
+        with self.assertRaisesRegex(meter.PoolUnavailable, "stale"):
+            self.read(verified["until"])
+        row["windows"][0]["pct_remaining"] = 99
+        self.write(row)
+        with self.assertRaises(meter.PoolUnavailable):
+            self.read()
+
+    def test_idle_windows_never_fabricate_resets_or_extend_stale_quota(self):
+        now = time.time()
+        data = reply(now, short=0, week=0)
+        for limit in data["data"]["limits"]:
+            limit.pop("nextResetTime", None)
+        row = observation(0, 0) | dict(windows=glm_probe.windows(data, now))
+        self.write(row)
+        result = self.read()
+        visible = resources.public_quota(result)
+        self.assertEqual(visible, dashboard_resources.quota(result))
+        self.assertEqual((visible["quota_pct"], visible["weekly_pct"]), (100, 100))
+        self.assertNotIn("quota_resets_at", visible)
+        self.assertNotIn("weekly_resets_at", visible)
+        for change in (dict(quota_pct=0), dict(quota_idle=1), dict(quota_resets_at=None),
+                       dict(quota_until=visible["quota_at"]+100)):
+            self.assertNotIn("quota_pct", resources.public_quota(visible | change))
+        self.assertNotIn("weekly_pct", resources.public_quota(visible, now=result["until"]))
 
     def test_reset_and_login_replacement_invalidate_even_a_recent_reading(self):
         row = observation()

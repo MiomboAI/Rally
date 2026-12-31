@@ -47,19 +47,31 @@ def public_sample(sample):
 
 
 def expire_quota(values):
-    for name in ("quota_pct", "weekly_pct", "weekly_resets_at"):
+    for name in ("quota_pct", "weekly_pct", "weekly_resets_at", "quota_idle", "weekly_idle"):
         values.pop(name, None)
 
 
 def public_quota(pool, *, now=None):
     values = {k: pool[k] for k in QUOTA if _value(pool.get(k))}
     now = time.time() if now is None else now
+    until = values.get("quota_until", 0)
+
+    def valid_window(kind):
+        reset = kind + "_resets_at"
+        if pool.get(kind + "_idle") is True:
+            if (values.get(kind + "_pct") == 100 and reset not in pool
+                    and until <= values.get("quota_at", 0) + 90):
+                values[kind + "_idle"] = True
+                return True
+            return False
+        return values.get(reset, 0) >= until
+
     if (values.get("quota_pct", math.inf) > 100 or values.get("quota_at", math.inf) > now
-            or not now < values.get("quota_until", 0) <= values.get("quota_resets_at", 0)):
+            or not now < until or not valid_window("quota")):
         expire_quota(values)
         return values
     if (not values["quota_pct"] <= values.get("weekly_pct", -1) <= 100
-            or values.get("weekly_resets_at", 0) < values["quota_until"]):
+            or not valid_window("weekly")):
         values.pop("weekly_pct", None)
         values.pop("weekly_resets_at", None)
     return values
