@@ -68,6 +68,20 @@ class LocalRoutes(Routes):
     def checkout_problem(self, job):
         return checkout_problem(self.nodes[self.name], job)
 
+    def holds_cancelled(self, attempt):
+        """A populated local scope can only keep an existing reservation."""
+        if attempt["machine"] != self.name or self.nodes[self.name]["os"] != "Linux":
+            return False
+        from . import worker
+        try:
+            # Omit the session argument. A positive cgroup reading needs no
+            # tmux census, terminal contents, review output or subprocess.
+            status = worker.status(attempt["run"])
+            return (status.get("scope_populated") is True and status.get("exec_verified") is True
+                    and not status.get("ended") and not status.get("failure"))
+        except (AttributeError, *mesh.ERRORS):
+            return False
+
     def recorded(self, node):
         return (desktop.pinned(node["launcher"]) and self.worker.is_file()
                 and self.launcher.resolve() in (self.launcher.parent / "tools/rally_run.py",

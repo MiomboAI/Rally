@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.dispatcher import scope, worker
+from tools.dispatcher import peer, scope, worker
 from tools.dispatcher.engine import Engine, LAUNCH_GRACE, Unverified
 from tools.dispatcher.store import Store
 
@@ -111,6 +111,49 @@ class Liveness(unittest.TestCase):
         self.observe()
         self.assertFalse(self.store.active())
         self.assertEqual(self.store.get(self.task)["state"], "cancelled")
+
+    def test_local_live_cancellation_skips_spawn_but_only_full_evidence_releases(self):
+        local = peer.LocalRoutes.__new__(peer.LocalRoutes)
+        local.name, local.nodes = "node-a", {"node-a": {"os": "Linux"}}
+        self.engine.routes = local
+        self.events.write_text("populated 1")
+        (self.path.parent / "execution.json").write_text(json.dumps(dict(run=self.run, exec_verified=True)))
+        with patch.object(local, "request", side_effect=self.request) as full:
+            self.held()  # Running work must always use the ordinary status check.
+            self.assertEqual(full.call_count, 1)
+            self.store.cancel(self.task)
+            self.observe()
+            self.assertTrue(self.store.active())
+            self.assertEqual(full.call_count, 1)
+            self.assertEqual(self.sessions.call_count, 1)
+            self.events.write_text("populated ?")
+            self.held()
+            self.assertEqual(full.call_count, 2)
+            self.events.write_text("populated 1")
+            self.write(ended=300)
+            self.held()
+            self.assertEqual(full.call_count, 3)
+            self.events.write_text("populated 0")
+            self.observe()
+            self.assertEqual(full.call_count, 4)
+            self.assertFalse(self.store.active())
+            self.assertEqual(self.store.get(self.task)["state"], "cancelled")
+
+    def test_live_shortcut_never_uses_wrong_or_uncertain_worker_evidence(self):
+        local = peer.LocalRoutes.__new__(peer.LocalRoutes)
+        local.name, local.nodes = "node-a", {"node-a": {"os": "Linux"}}
+        self.events.write_text("populated 1")
+        self.assertFalse(local.holds_cancelled(self.attempt))  # No execution receipt.
+        (self.path.parent / "execution.json").write_text(json.dumps(dict(run=self.run, exec_verified=True)))
+        self.assertTrue(local.holds_cancelled(self.attempt))
+        self.assertFalse(local.holds_cancelled(dict(self.attempt, machine="node-b")))
+        local.nodes["node-a"]["os"] = "Darwin"
+        self.assertFalse(local.holds_cancelled(self.attempt))
+        local.nodes["node-a"]["os"] = "Linux"
+        self.path.write_text("{invalid")
+        self.assertFalse(local.holds_cancelled(self.attempt))
+        self.write(unit=scope.unit("c" * 32))
+        self.assertFalse(local.holds_cancelled(self.attempt))
 
     def test_no_recorded_cgroup_requires_manager_evidence_and_grace(self):
         self.write(cgroup=None, started=490)
