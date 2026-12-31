@@ -7,9 +7,9 @@ from pathlib import Path
 import shlex
 
 if __package__.startswith("tools."):
-    from ..fh_adapters import dispatch_command
+    from ..rally_adapters import dispatch_command
 else:
-    from fh_adapters import dispatch_command
+    from rally_adapters import dispatch_command
 
 
 def command(node, job, attempt, restored):
@@ -21,13 +21,14 @@ def command(node, job, attempt, restored):
     if job.get("agents", 1) > 1:
         brief += f" You are reviewer {job['member']} of {job['agents']}. Use the corresponding assignment."
     if job.get("input_digest"):
-        brief += " Read the verified input directory in FH_INPUT_DIR."
+        brief += " Read the verified input directory in RALLY_INPUT_DIR (legacy FH_INPUT_DIR)."
     if job.get("capture_changes"):
         from . import coding
         brief += coding.brief(attempt["run"])
     if job.get("scope") == "read-only":
         brief += (" Project and inputs are read-only. Write your review (up to 16 KiB) to "
-                  "$FH_RETURN_DIR/review.md, then its SHA-256 hex digest to $FH_RETURN_DIR/READY.")
+                  "the return directory in RALLY_RETURN_DIR (legacy FH_RETURN_DIR): "
+                  "review.md there, then its SHA-256 hex digest to READY there.")
     if job.get("order_id"):
         argv += ["--scope", job["scope"]]
         if "\n" in brief or "\r" in brief:
@@ -35,7 +36,7 @@ def command(node, job, attempt, restored):
             brief = base64.b64encode(brief.encode()).decode()
     if restored:
         argv.append("--restored")
-        brief += " Continue from the verified input directory in FH_CHECKPOINT_DIR."
+        brief += " Continue from the verified input directory in RALLY_CHECKPOINT_DIR (legacy FH_CHECKPOINT_DIR)."
     if job.get("proof"):
         brief = ("In this checkout write only the decimal sum of 19 and 23 to the new file "
                  f".fh-answer-{attempt['run']}. Do not perform other changes.")

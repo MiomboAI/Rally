@@ -21,7 +21,7 @@ import uuid
 TOOLS = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, TOOLS)
 from dispatcher import permit, worktree_git
-from fh_policy import HARNESS_STATE, project_root, write_set  # noqa: E402
+from rally_policy import HARNESS_STATE, project_root, write_set  # noqa: E402
 
 # landlock_create_ruleset / landlock_add_rule / landlock_restrict_self share these
 # numbers on every Linux architecture (asm-generic, x86 and arm alike).
@@ -161,13 +161,13 @@ def preflight(home, placement=None):
     for root in roots:
         if code.is_relative_to(os.path.realpath(root)):
             raise SandboxError(f"enforcement code {code} lies inside {root}, where confined work can rewrite it; "
-                               "run fh-run/fh-sandbox from the machine's pinned Rally tools")
+                               "run rally-run/rally-sandbox from the machine's pinned Rally tools")
     return abi
 
 
 def assert_home_refuses(home):
     """Fail closed unless a new file in the home root is now refused."""
-    probe = Path(home, f".fh-sandbox-probe-{uuid.uuid4().hex}")
+    probe = Path(home, f".rally-sandbox-probe-{uuid.uuid4().hex}")
     try:
         os.close(os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600))
     except PermissionError:
@@ -193,7 +193,7 @@ def prepare(placement):
         try:
             os.makedirs(directory, exist_ok=True)
         except OSError as exc:
-            print(f"fh-sandbox: note: cannot create {directory}: {exc}", file=sys.stderr)
+            print(f"rally-sandbox: note: cannot create {directory}: {exc}", file=sys.stderr)
 
 def enter(placement, environ, home):
     """Check, confine, provision and probe; return the environment the confined command must run with."""
@@ -206,12 +206,13 @@ def enter(placement, environ, home):
     assert_home_refuses(home)
     env = worktree_git.clean(environ) if placement.git else dict(environ)
     env.update(placement.env)
-    env.update(FH_PROJECT=placement.project, FH_SANDBOX=f"landlock-abi{abi}")
+    env.update(RALLY_PROJECT=placement.project, RALLY_SANDBOX=f"landlock-abi{abi}",
+               FH_PROJECT=placement.project, FH_SANDBOX=f"landlock-abi{abi}")
     return env
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="fh-sandbox", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="rally-sandbox", description=__doc__.split("\n\n")[0])
     parser.add_argument("--project", required=True, help="owning project slug under the registered projects root")
     parser.add_argument("--tmpdir", required=True, help="existing per-task scratch directory")
     parser.add_argument("--harness", action="append", default=[], choices=sorted(HARNESS_STATE),
@@ -239,15 +240,15 @@ def main(argv=None):
                                   access=args.scope, run=args.run_id, workspace=Path.cwd())
             env = enter(placement, os.environ, home)
     except (SandboxError, ValueError, OSError) as exc:
-        print(f"fh-sandbox: refusing to run: {exc}", file=sys.stderr)
+        print(f"rally-sandbox: refusing to run: {exc}", file=sys.stderr)
         return EXIT_REFUSED
     try:
         os.execvpe(command[0], command, env)
     except FileNotFoundError:
-        print(f"fh-sandbox: {command[0]}: command not found", file=sys.stderr)
+        print(f"rally-sandbox: {command[0]}: command not found", file=sys.stderr)
         return EXIT_NOT_FOUND
     except OSError as exc:
-        print(f"fh-sandbox: {command[0]}: {exc}", file=sys.stderr)
+        print(f"rally-sandbox: {command[0]}: {exc}", file=sys.stderr)
         return EXIT_NOT_EXECUTABLE
 
 

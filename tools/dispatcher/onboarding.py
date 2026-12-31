@@ -49,9 +49,9 @@ def linux_worker(harness, pool, meter, slots, max_mib):
         slots = os.cpu_count() or 1
     if slots < 1:
         raise ValueError("--slots must be positive")
-    pin = Path.home() / ".local/share/rally-tools/releases" / version() / "fh-run"
+    pin = Path.home() / ".local/share/rally-tools/releases" / version() / "rally-run"
     if (not desktop.pinned(str(pin)) or not os.access(pin, os.X_OK)
-            or pin.resolve() != pin.parent / "tools/fh_run.py"):
+            or pin.resolve() != pin.parent / "tools/rally_run.py"):
         raise ValueError("Install this revision with python3 -I tools/install.py and run the installed rally command.")
     # Leave headroom on smaller machines. Admission also measures available memory at launch.
     total = observations.physical_mib()

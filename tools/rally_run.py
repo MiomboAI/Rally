@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""fh-run accepts a single recorded interactive Rally launch in a linked checkout."""
+"""rally-run accepts a single recorded interactive Rally launch in a linked checkout."""
 from __future__ import annotations
 
 import argparse
@@ -18,18 +18,18 @@ sys.path.insert(0, str(TOOLS))
 from dispatcher import permit
 from dispatcher.layout import Layout
 from dispatcher.scope import pane
-from fh_adapters import ADAPTERS
-from fh_policy import scratch_base, write_set
+from rally_adapters import ADAPTERS
+from rally_policy import scratch_base, write_set
 
 if sys.platform == "darwin":
     from dispatcher import darwin
     EXIT_REFUSED = 125
 else:
-    from fh_sandbox import EXIT_REFUSED, preflight
+    from rally_sandbox import EXIT_REFUSED, preflight
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="fh-run", description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(prog="rally-run", description=__doc__, allow_abbrev=False)
     parser.add_argument("--project", required=True)
     parser.add_argument("--harness", required=True, choices=sorted(ADAPTERS))
     parser.add_argument("--tmux", required=True)
@@ -62,7 +62,7 @@ def main(argv=None):
         shop = layout.workshop(args.project)
         workdir = layout.worktree(logical)
         base = scratch_base(home, shop, {} if args.scope else os.environ)
-        tmpdir = Path(tempfile.mkdtemp(prefix=f"fh-{args.project}-", dir=base))
+        tmpdir = Path(tempfile.mkdtemp(prefix=f"rally-{args.project}-", dir=base))
         mode = []
         if args.scope:
             approval = json.loads((permit.directory(run) / "approved.json").read_text())
@@ -88,24 +88,27 @@ def main(argv=None):
         flags = ["--run-id", run, "--project", args.project, "--harness", args.harness,
                  "--tmpdir", str(tmpdir), *mode, "--", *command]
         permit.bind(run, flags)
-        supervised = pane(run, args.memory_mib, [sys.executable, "-I", str(TOOLS / "fh_sandbox.py"), *flags])
+        supervised = pane(run, args.memory_mib, [sys.executable, "-I", str(TOOLS / "rally_sandbox.py"), *flags])
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
-        print(f"fh-run: refusing to launch run={run}: {exc}", file=sys.stderr)
+        print(f"rally-run: refusing to launch run={run}: {exc}", file=sys.stderr)
         return EXIT_REFUSED
-    env = {"FH_PROJECT": args.project, "FH_TASK": run, "FH_WORKDIR": str(workdir), "TMPDIR": str(tmpdir),
+    env = {"RALLY_PROJECT": args.project, "RALLY_TASK": run, "RALLY_WORKDIR": str(workdir), "TMPDIR": str(tmpdir),
+           "FH_PROJECT": args.project, "FH_TASK": run, "FH_WORKDIR": str(workdir),
            "HOME": str(home), "PATH": os.environ["PATH"]}
     if args.restored:
-        target = shop / ".fh-recovery" / run
+        target = shop / ".rally-recovery" / run
+        if not target.is_dir() and (shop / ".fh-recovery" / run).is_dir():
+            target = shop / ".fh-recovery" / run
         if not args.run_id or target.resolve() != target or not target.is_dir():
             parser.error("missing verified recovery input")
-        env["FH_CHECKPOINT_DIR"] = str(target)
+        env["RALLY_CHECKPOINT_DIR"] = env["FH_CHECKPOINT_DIR"] = str(target)
     else:
-        env["FH_CHECKPOINT_DIR"] = ""
+        env["RALLY_CHECKPOINT_DIR"] = env["FH_CHECKPOINT_DIR"] = ""
     # If there is no server, tmux forks it from this client. Put the client
     # in a separate scope first so stopping the receiver cannot take that
     # server or its pane observers down. An existing server keeps its scope.
     tmux = ["systemd-run", "--user", "--scope", "--quiet", "--expand-environment=no",
-            "--unit=fh-tmux-" + run + ".scope", "--description=Rally terminal server", "--",
+            "--unit=rally-tmux-" + run + ".scope", "--description=Rally terminal server", "--",
             "tmux", "new-session", "-d", "-s", args.tmux, "-c", str(workdir)]
     for name, value in env.items():
         tmux += ["-e", f"{name}={value}"]
@@ -114,10 +117,10 @@ def main(argv=None):
                                 cwd=workdir, env=dict(os.environ, PWD=str(workdir), TMPDIR=str(tmpdir),
                                                      TMP=str(tmpdir), TEMP=str(tmpdir)))
     except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f"fh-run: tmux new-session failed: {exc}", file=sys.stderr)
+        print(f"rally-run: tmux new-session failed: {exc}", file=sys.stderr)
         return 1
     if result.returncode:
-        print(f"fh-run: tmux new-session failed: {result.stderr.strip()}", file=sys.stderr)
+        print(f"rally-run: tmux new-session failed: {result.stderr.strip()}", file=sys.stderr)
         return 1
     print(json.dumps({"run": run, "session": args.tmux, "project": args.project,
                       "harnesses": [args.harness], "workdir": str(workdir), "tmpdir": str(tmpdir)}))

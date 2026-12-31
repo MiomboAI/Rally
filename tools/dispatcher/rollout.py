@@ -20,7 +20,7 @@ def targets(node, revision):
     if not worker.is_absolute() or ".." in worker.parts or worker.parts[-6:] != suffix.parts:
         raise ValueError("expected a canonical worker path")
     home = worker.parents[5]
-    release = home / ".local/share/rally-tools/releases" / revision / "fh-run"
+    release = home / ".local/share/rally-tools/releases" / revision / "rally-run"
     return worker.parents[2], str(release) if node["os"] == "Linux" or desktop.enabled(node) else None
 
 
@@ -57,7 +57,8 @@ def command(node, identity, revision, checkout, apply, stage):
         if desktop.enabled(node) and desktop.existing_user(node["native"]):
             checks.append('test -f "$HOME/.local/share/rally-tools/native.json"')
         else:
-            checks.append('{ test -f "$HOME/.local/share/rally-tools/tools/fh_run.py" || '
+            checks.append('{ test -f "$HOME/.local/share/rally-tools/tools/rally_run.py" || '
+                          'test -f "$HOME/.local/share/rally-tools/tools/fh_run.py" || '
                           'test -f "$HOME/.local/share/rally-tools/installation.json"; }')
     if stage:
         ref = "refs/heads/" + stage
@@ -82,14 +83,25 @@ def command(node, identity, revision, checkout, apply, stage):
             f"git merge-base --is-ancestor HEAD {revision}",
         ])
         if system == "Darwin":
-            # Renames also remove a path. Treat them as a deletion and an addition.
-            checks.append(f"git diff --quiet --no-renames --diff-filter=DT HEAD {revision} --")
+            # Renames also remove a path. Treat them as a deletion and an
+            # addition, except the verified fh- -> rally- rename set:
+            # each legacy deletion is allowed only when its rally-
+            # destination exists in the target revision.
+            pairs = [("templates/fh-lane.scope.in", "templates/rally-lane.scope.in")]
+            pairs += [(f"tools/fh_{name}.py", f"tools/rally_{name}.py")
+                      for name in ("adapters", "policy", "run", "sandbox", "session_identity")]
+            excludes = " ".join(f"':(exclude){old}'" for old, _ in pairs)
+            guards = " && ".join(
+                f"{{ ! git cat-file -e HEAD:{old} 2>/dev/null || "
+                f"git cat-file -e {revision}:{new}; }}" for old, new in pairs)
+            checks.append(f"git diff --quiet --no-renames --diff-filter=DT HEAD {revision} -- . {excludes}")
+            checks.append(guards)
         checks.append(f"git -c merge.autostash=false merge --ff-only --no-overwrite-ignore --quiet {revision} >/dev/null")
     mode = " --stage" if stage else " --apply" if apply else ""
     if desktop.enabled(node):
         mode += " --native " + shlex.quote(json.dumps(node["native"], separators=(",", ":")))
     checks.extend([f'test "$(git rev-parse HEAD)" = {revision}',
-                   "git diff --quiet HEAD -- tools templates/fh-lane.scope.in",
+                   "git diff --quiet HEAD -- tools templates/rally-lane.scope.in templates/fh-lane.scope.in",
                    f'test "$(git hash-object tools/release.py)" = "$(git rev-parse {revision}:tools/release.py)"',
                    f"python3 -I -B tools/release.py {revision}{mode}"])
     return " && ".join(checks)
@@ -120,7 +132,8 @@ def verify(report, node, identity, revision, worker, launcher, selected):
             or type(report.get("files")) is not int or report["files"] < 3
             or not re.fullmatch("[0-9a-f]{40}", report.get("tree", ""))):
         raise ValueError("unverified worker or release")
-    if selected and launcher and node.get("launcher") != launcher:
+    if selected and launcher and node.get("launcher") not in (
+            launcher, str(Path(launcher).parent / "fh-run")):
         raise ValueError("configured launcher does not match the release")
     return {k: report[k] for k in ("ok", "worker_name", "os", "revision", "tree", "worker", "launcher", "files")}
 

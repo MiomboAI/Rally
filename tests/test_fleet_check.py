@@ -57,7 +57,7 @@ class FleetCheckTests(unittest.TestCase):
         views = {"sample": dict(skills=dict(directory=str(self.root.relative_to(self.home)),
                                            entries={"rally": str(self.source.relative_to(self.home))}),
                                 mcp=dict(registry="settings.json", table="servers", names=[]))}
-        self.node = dict(os="Linux", ttl=60, launcher=str(self.source.parents[2] / "fh-run"),
+        self.node = dict(os="Linux", ttl=60, launcher=str(self.source.parents[2] / "rally-run"),
                          sync=views, pools={"sample": "private-label"})
         self.sample = dict(at=time.time(), sync=sync_local.inspect(self.home, views))
         self.peer = SimpleNamespace(name="worker", config=dict(node=self.node, inventory_hosts=["sender"]),
@@ -71,11 +71,11 @@ class FleetCheckTests(unittest.TestCase):
         source.mkdir(parents=True)
         reference = Path(verify_local.__file__).resolve().parents[1] / "skills/rally/SKILL.md"
         (source / "SKILL.md").write_bytes(b"previous" if old else reference.read_bytes())
-        for command in ("fh_run.py", "rally"):
+        for command in ("rally_run.py", "rally"):
             script = path / "tools" / command
             script.write_text("inert")
             script.chmod(0o700)
-        (path / "fh-run").symlink_to("tools/fh_run.py")
+        (path / "rally-run").symlink_to("tools/rally_run.py")
         return source
 
     def verify(self):

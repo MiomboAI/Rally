@@ -165,7 +165,7 @@ class RequestTests(unittest.TestCase):
     def test_mailbox_recovery_and_path_handling(self):
         home = self.root / "home"
         home.mkdir()
-        with patch.dict(os.environ, {"XDG_STATE_HOME":str(home / ".cache/fh-sandbox/sample/state")}):
+        with patch.dict(os.environ, {"XDG_STATE_HOME":str(home / ".cache/rally-sandbox/sample/state")}):
             self.assertTrue(mailbox.send(home, KEY, self.body, 0)["pending"])
             with self.assertRaises(ValueError):
                 mailbox.send(home, KEY, dict(self.body, profile="different"), 0)

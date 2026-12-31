@@ -176,10 +176,10 @@ rally submit \
 - For a Linux destination the input directory contains at most 2,048 regular files totaling 16 MiB.
   Avoid links. Rally checks recognized `sha256sum` entries in `READY`,
   `SHA256SUMS` and `SHA256SUMS.txt` and verifies the packet digest across
-  transfer. The agent reads the staged copy in `FH_INPUT_DIR`.
+  transfer. The agent reads the staged copy in `RALLY_INPUT_DIR`.
 - In `read-only` scope the project stays read-only. Rally asks each agent
   to write `review.md` (up to 16 KiB) and its SHA-256 digest in `READY`
-  under `FH_RETURN_DIR`. [Collect each review](#save-a-review) on the
+  under `RALLY_RETURN_DIR`. [Collect each review](#save-a-review) on the
   original machine. The default `worktree` scope permits edits in the
   task's checkout.
 - Omit `--harness` and `--model` to let Rally select a harness and its best

@@ -71,7 +71,7 @@ def intake(root):
     require("--project=sample" in command, "missing scope")
     blocked = []
     for label, call in (
-        ("direct", lambda: job_lint.arguments("fh-run")),
+        ("direct", lambda: job_lint.arguments("rally-run")),
         ("chained", lambda: job_lint.arguments('{"task":"sample"} && true')),
         ("effort", lambda: routes.check_job(dict(job, effort="invalid"), config)),
         ("fast", lambda: routes.check_job(dict(job, fast=1), config)),

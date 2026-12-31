@@ -13,8 +13,18 @@ import uuid
 
 
 HERE = Path(__file__).resolve()
-TEMPLATE = HERE.parents[2] / "templates" / "fh-lane.scope.in"
-STATE = Path.home() / ".local" / "state" / "fh-lanes"
+TEMPLATE = HERE.parents[2] / "templates" / "rally-lane.scope.in"
+def _state_dir():
+    """Legacy fh-lanes wins while it exists (soak); rally-lanes after
+    the documented stop/move/restart migration, or on new installs.
+    Legacy-first means creating rally-lanes early cannot split state."""
+    base = Path.home() / ".local" / "state"
+    if os.path.lexists(base / "fh-lanes"):
+        return base / "fh-lanes"
+    return base / "rally-lanes"
+
+
+STATE = _state_dir()
 MIB = 1024 * 1024
 CGROUPS = Path("/sys/fs/cgroup")
 
@@ -22,7 +32,15 @@ CGROUPS = Path("/sys/fs/cgroup")
 def unit(run):
     if not re.fullmatch("[0-9a-f]{32}", run):
         raise ValueError("invalid attempt identity")
-    return f"fh-lane-{run}.scope"
+    return f"rally-lane-{run}.scope"
+
+
+def unit_names(run):
+    """Produced name first; fh-lane is the pre-rename generation.
+
+    In-flight lanes launched before the rename keep fh-lane units;
+    identity checks accept either generation during the soak."""
+    return (unit(run), f"fh-lane-{run}.scope")
 
 
 def validate_mib(mib):
@@ -94,17 +112,21 @@ def population(directory):
 
 def populated(run, recorded):
     """Resolve only this attempt's Linux scope, including before the first limits sample."""
-    name = unit(run)
+    names = unit_names(run)
     if recorded is None:
-        try:
-            response = subprocess.run(
-                ["systemctl", "--user", "show", name, "-p", "LoadState,ActiveState,ControlGroup"],
-                capture_output=True, text=True, timeout=5)
-            fields = dict(line.split("=", 1) for line in response.stdout.splitlines())
-        except (OSError, ValueError, subprocess.SubprocessError):
-            return None
-        if response.returncode not in (0, 4):
-            return None
+        fields = {}
+        for name in names:
+            try:
+                response = subprocess.run(
+                    ["systemctl", "--user", "show", name, "-p", "LoadState,ActiveState,ControlGroup"],
+                    capture_output=True, text=True, timeout=5)
+                fields = dict(line.split("=", 1) for line in response.stdout.splitlines())
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return None
+            if response.returncode not in (0, 4):
+                return None
+            if fields.get("ControlGroup"):
+                break
         if not fields.get("ControlGroup"):
             if fields.get("LoadState") == "not-found" and fields.get("ActiveState") == "inactive":
                 return False
@@ -113,7 +135,7 @@ def populated(run, recorded):
     if not isinstance(recorded, str):
         return None
     directory = Path(recorded)
-    if not directory.is_relative_to(CGROUPS) or directory.name != name or ".." in directory.parts:
+    if not directory.is_relative_to(CGROUPS) or directory.name not in names or ".." in directory.parts:
         return None
     return population(directory)
 
@@ -132,14 +154,15 @@ def limits(mib):
 
 def matches(status, run, mib, sample=None):
     """Match observed worker admission, scope identity and measured limits to the reservation."""
-    expected = unit(run)
+    expected = unit_names(run)
     if sample and sample.get("os") == "Darwin":
         from . import desktop
         return desktop.completed(status, run, mib, sample)
     return (isinstance(status, dict) and status.get("run") == run
             and status.get("admitted") is True and status.get("entered") is True
-            and status.get("unit") == expected and isinstance(status.get("cgroup"), str)
-            and Path(status["cgroup"]).name == expected and status.get("limits") == limits(mib))
+            and status.get("unit") in expected and isinstance(status.get("cgroup"), str)
+            and Path(status["cgroup"]).name == status.get("unit")
+            and status.get("limits") == limits(mib))
 
 
 def inside(directory, run, mib, command):
@@ -272,7 +295,7 @@ def main(args):
             raise ValueError("pane received a different brief")
         rest.append(data.decode())
     command = rest[1:] if mode == "inside" else rest
-    sandbox = [sys.executable, "-I", str(HERE.parents[1] / "fh_sandbox.py"), "--run-id", run]
+    sandbox = [sys.executable, "-I", str(HERE.parents[1] / "rally_sandbox.py"), "--run-id", run]
     if command[:5] != sandbox:
         if mode != "inside":
             raise ValueError("expected an admitted sandbox")

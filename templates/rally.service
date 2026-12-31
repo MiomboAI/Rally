@@ -9,7 +9,7 @@ ExecStart=/usr/bin/env python3 -I -B %h/.local/share/rally-tools/bin/rally serve
 # Add trusted directories containing local harnesses and provider tools.
 Environment=PATH=%h/.local/share/rally-tools/bin:/usr/local/bin:/usr/bin:/bin
 UMask=0077
-# fh-run starts tmux outside this cgroup. Check for legacy servers before restart.
+# rally-run starts tmux outside this cgroup. Check for legacy servers before restart.
 KillMode=control-group
 Restart=on-failure
 # Another receiver already holds this peer's lock.

@@ -16,7 +16,7 @@ from tests.test_desk_dispatch import PROFILE, ROUTE
 from tools.dispatcher import real_proof, record, routes, scope, sync_local
 from tools.dispatcher.engine import Engine
 from tools.dispatcher.store import Store
-from tools.fh_adapters import dispatch_command
+from tools.rally_adapters import dispatch_command
 
 
 class ExecutionTests(unittest.TestCase):

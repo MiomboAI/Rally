@@ -112,7 +112,7 @@ def _codex_levels(text):
 def _seed_codex(home, paths):
     config = home / ".codex" / "config.toml"
     seeded = []
-    with _locked(home / ".codex" / ".fh-trust.lock"):
+    with _locked(home / ".codex" / ".fh-trust.lock"), _locked(home / ".codex" / ".rally-trust.lock"):
         text = config.read_text() if config.exists() else ""
         levels = _codex_levels(text)
         for path in paths:
@@ -173,7 +173,8 @@ def _seed_claude(home, paths, environ):
     if not config.is_absolute():
         raise ValueError("CLAUDE_CONFIG_DIR must be absolute to seed trust")
     seeded = []
-    with _locked(config.with_name(config.name + ".fh-trust.lock")):
+    with _locked(config.with_name(config.name + ".fh-trust.lock")), \
+            _locked(config.with_name(config.name + ".rally-trust.lock")):
         if config.exists():
             try:
                 data = json.loads(config.read_text())

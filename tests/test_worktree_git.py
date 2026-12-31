@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
-import fh_sandbox
+import rally_sandbox
 from dispatcher import worker, worktree_git
 
 
@@ -52,10 +52,10 @@ class PrivateWorktreeTests(unittest.TestCase):
 import sys,subprocess,os
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
-import fh_sandbox
-plan = fh_sandbox.write_set(Path.home(), "sample", sys.argv[2], run=sys.argv[3]*32,
+import rally_sandbox
+plan = rally_sandbox.write_set(Path.home(), "sample", sys.argv[2], run=sys.argv[3]*32,
                             access="worktree", workspace=Path.cwd())
-env = fh_sandbox.enter(plan, os.environ, Path.home())
+env = rally_sandbox.enter(plan, os.environ, Path.home())
 def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
 """ + command
@@ -65,7 +65,7 @@ def git(*args):
         self.assertEqual(child.returncode, 0, child.stderr)
         return child.stdout.strip()
 
-    @unittest.skipUnless(fh_sandbox.landlock_abi() >= fh_sandbox.MIN_ABI, "kernel lacks Landlock")
+    @unittest.skipUnless(rally_sandbox.landlock_abi() >= rally_sandbox.MIN_ABI, "kernel lacks Landlock")
     def test_commits_persist_on_retry_with_read_only_access_from_host(self):
         self.git("remote", "add", "origin", "example")
         # A canonical hook should never be inherited by a confined commit.
@@ -108,7 +108,7 @@ Path("file.txt").write_text("unstaged\\n")
         with self.assertRaises(subprocess.CalledProcessError):
             self.git("cat-file", "-e", first)
 
-    @unittest.skipUnless(fh_sandbox.landlock_abi() >= fh_sandbox.MIN_ABI, "kernel lacks Landlock")
+    @unittest.skipUnless(rally_sandbox.landlock_abi() >= rally_sandbox.MIN_ABI, "kernel lacks Landlock")
     def test_writes_stay_in_checkout_and_private_git_state(self):
         self.sandbox("""
 w = Path.cwd()
@@ -124,7 +124,7 @@ for path in [repo / "file.txt", repo / ".git/HEAD", repo / ".git/objects/attempt
     raise AssertionError(path)
 """)
         with self.assertRaisesRegex(ValueError, "scratch"):
-            fh_sandbox.write_set(self.home, "sample", self.repo, access="worktree", workspace=self.work, run="a" * 32)
+            rally_sandbox.write_set(self.home, "sample", self.repo, access="worktree", workspace=self.work, run="a" * 32)
 
     def test_reuses_original_index_and_refuses_changed_base_without_overwriting(self):
         (self.work / "file.txt").write_text("already staged\n")

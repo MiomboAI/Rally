@@ -8,9 +8,9 @@ import re
 import subprocess
 
 if __package__.startswith("tools."):
-    from ..fh_adapters import ADAPTERS
+    from ..rally_adapters import ADAPTERS
 else:
-    from fh_adapters import ADAPTERS
+    from rally_adapters import ADAPTERS
 
 
 def version():

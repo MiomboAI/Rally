@@ -21,7 +21,7 @@ class BundledSkillTests(unittest.TestCase):
         self.link = self.skills / "rally"
         self.first = self.release("a")
         self.second = self.release("b")
-        self.launcher = self.second.parents[2] / "fh-run"
+        self.launcher = self.second.parents[2] / "rally-run"
         self.views = {"sample": dict(
             skills=dict(directory=".agents/skills", entries={"rally": str(self.first.relative_to(self.home))}),
             mcp=dict(registry="settings.json", table="servers", names=[]))}
@@ -33,9 +33,9 @@ class BundledSkillTests(unittest.TestCase):
         source = base / "tools/skills/rally"
         source.mkdir(parents=True)
         (source / "SKILL.md").write_text("# Example\n")
-        (base / "tools/fh_run.py").write_text("# Inert fixture\n")
-        (base / "tools/fh_run.py").chmod(0o700)
-        (base / "fh-run").symlink_to("tools/fh_run.py")
+        (base / "tools/rally_run.py").write_text("# Inert fixture\n")
+        (base / "tools/rally_run.py").chmod(0o700)
+        (base / "rally-run").symlink_to("tools/rally_run.py")
         return source
 
     def record(self):
@@ -61,7 +61,7 @@ class BundledSkillTests(unittest.TestCase):
         self.assertEqual(bundled_skill.reconcile(self.home, self.node), 1)
         self.assertEqual(self.link.readlink(), self.second)
         self.assertEqual(bundled_skill.reconcile(self.home, self.node), 0)
-        self.node["launcher"] = str(self.first.parents[2] / "fh-run")
+        self.node["launcher"] = str(self.first.parents[2] / "rally-run")
         self.assertEqual(bundled_skill.reconcile(self.home, self.node), 1)
         self.assertEqual(self.link.readlink(), self.first)
         self.assertEqual(len(inventory_store.history(self.home)), 3)
@@ -116,7 +116,7 @@ class BundledSkillTests(unittest.TestCase):
     def test_optional_link_on_protected_system_never_replaced(self):
         self.link.symlink_to(self.first)
         self.record()
-        for change in [dict(os="Darwin"), dict(role="probe"), dict(launcher="/other/fh-run")]:
+        for change in [dict(os="Darwin"), dict(role="probe"), dict(launcher="/other/rally-run")]:
             self.assertEqual(bundled_skill.reconcile(self.home, self.node | change), 0)
         with patch.object(bundled_skill.platform, "system", return_value="Darwin"):
             self.assertEqual(bundled_skill.reconcile(self.home, self.node), 0)

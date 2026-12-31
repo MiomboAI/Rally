@@ -22,7 +22,7 @@ from tools.dispatcher.store import Store
 
 IDS = dict(worker_uid=502, desktop_uid=501)
 REVISION = "b" * 40
-PIN = "/home/operator/.local/share/rally-tools/releases/" + REVISION + "/fh-run"
+PIN = "/home/operator/.local/share/rally-tools/releases/" + REVISION + "/rally-run"
 NATIVE = dict(backend=desktop.BACKEND, accounts=IDS, launcher=PIN)
 LOGIN = dict(mode="existing-user", worker_uid=501)
 PERSONAL = dict(backend=desktop.USER_BACKEND, accounts=LOGIN, launcher=PIN)
@@ -278,7 +278,7 @@ class NativeDispatch(unittest.TestCase):
         checkout, _ = rollout.targets(self.node, REVISION)
         line = rollout.command(self.node, "node-b", REVISION, checkout, True, None)
         self.assertLess(line.index("native.json"), line.index("git fetch"))
-        self.assertNotIn("tools/fh_run.py", line)
+        self.assertNotIn("tools/rally_run.py", line)
 
     def test_existing_login_requires_matching_limits_and_sandboxed_compiler(self):
         self.node.pop("request_route")

@@ -7,7 +7,7 @@ orders and run tasks. Keep configured copies private.
   The [example](rally.example.json) includes local worker settings.
   An initiator-only peer needs the CLI and roster, with no receiver.
 - Workers use the [receiver service](rally.service) and render
-  [scope properties](fh-lane.scope.in) per attempt. Deploy these files
+  [scope properties](rally-lane.scope.in) per attempt. Deploy these files
   at the same revision as the worker code.
 - Read the [shared instructions](universal-instructions.md) with
   `tools/rally instructions --guide` or use the

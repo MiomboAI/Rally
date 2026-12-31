@@ -18,7 +18,7 @@ def brief(run):
         f" Work only in this linked checkout. Commit your changes privately, without publishing. "
         f"Use $GIT_DIR/rally-{run} for reports (create this directory). For an owner decision, "
         'atomically write question.json containing {"id":"<fresh 32 lowercase hex>","question":"<text>"}, '
-        f"then wait for $HOME/.local/state/fh-lanes/answers/{run}/<id>.json and read its answer as text. "
+        f"then wait for {scope.STATE}/answers/{run}/<id>.json and read its answer as text. "
         "Ask one question at a time. Never reuse an id. "
         "When finished, atomically write ready.json last with "
         '{"head":"<git rev-parse HEAD>","summary":"<what changed>","tests":["<command and outcome>"],'

@@ -12,9 +12,9 @@ import time
 from . import desktop, inventory, resources
 
 if __package__.startswith("tools."):
-    from ..fh_session_identity import identity_key
+    from ..rally_session_identity import identity_key
 else:
-    from fh_session_identity import identity_key
+    from rally_session_identity import identity_key
 
 
 def output(*args):
@@ -113,7 +113,7 @@ def probe(declared=None, *, private_sessions=None, private_slots=0, search_path=
     report["capabilities"] = capabilities({} if declared is None else declared, search_path)
     report["harness_versions"] = harness_versions({} if declared is None else declared, search_path)
     if system == "Linux":
-        active = output("systemctl", "--user", "list-units", "fh-lane-*.scope",
+        active = output("systemctl", "--user", "list-units", "rally-lane-*.scope", "fh-lane-*.scope",
                         "--state=active", "--no-legend", "--no-pager")
         used = len(active.splitlines())
         capacity = report["cpus"]

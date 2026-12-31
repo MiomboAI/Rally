@@ -338,7 +338,7 @@ class PeerOrders(unittest.TestCase):
         node = self.config["node"]
         self.assertIsNone(self.query("load")["machines"]["node-a"].get("launcher_revision"))
         revision = "a" * 40
-        node["launcher"] = str(self.root / ".local/share/rally-tools/releases" / revision / "fh-run")
+        node["launcher"] = str(self.root / ".local/share/rally-tools/releases" / revision / "rally-run")
         row = self.query("load")["machines"]["node-a"]
         self.assertEqual(row["launcher_revision"], revision)
         self.assertNotIn(str(self.root), json.dumps(row))
@@ -347,7 +347,7 @@ class PeerOrders(unittest.TestCase):
         root = self.root / "restart"
         root.mkdir()
         launcher, receiver = "a" * 40, "b" * 40
-        self.config["node"]["launcher"] = str(root / ".local/share/rally-tools/releases" / launcher / "fh-run")
+        self.config["node"]["launcher"] = str(root / ".local/share/rally-tools/releases" / launcher / "rally-run")
         with patch.object(peer.setup_cli, "version", return_value=receiver), \
                 patch.object(peer.sys, "stderr", new_callable=StringIO) as log:
             dest = peer.Destination(self.config, "node-a", root, routes=object())
@@ -619,10 +619,10 @@ class PeerOrders(unittest.TestCase):
         release = self.root / ".local/share/rally-tools/releases" / ("a" * 40)
         (release / "tools/dispatcher").mkdir(parents=True)
         (release / "tools/dispatcher/worker.py").touch()
-        launcher = release / "tools/fh_run.py"
+        launcher = release / "tools/rally_run.py"
         launcher.touch(mode=0o700)
-        (release / "fh-run").symlink_to("tools/fh_run.py")
-        self.config["node"].update(launcher=str(release / "fh-run"), os=platform.system())
+        (release / "rally-run").symlink_to("tools/rally_run.py")
+        self.config["node"].update(launcher=str(release / "rally-run"), os=platform.system())
         receipt = client.send(self.network, self.home, key(), self.body)
         dest = self.workers["node-a"]
         routes = peer.LocalRoutes(self.config, dest.root, dest.name)

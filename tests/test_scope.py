@@ -59,7 +59,7 @@ class ScopeTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             brief = ("line\n" * 3276) + "done"
             self.assertEqual(len(brief.encode()), 16384)
-            command = [sys.executable, "-I", str(scope.HERE.parents[1] / "fh_sandbox.py"),
+            command = [sys.executable, "-I", str(scope.HERE.parents[1] / "rally_sandbox.py"),
                        "--run-id", run, "--scope", "read-only", "--", "harness", "--",
                        brief + " Write a review.\n"]
             argv = scope.pane(run, 512, command)
@@ -77,6 +77,6 @@ class ScopeTests(unittest.TestCase):
                 supervise.assert_called_once()
 
     def test_pane_command(self):
-        argv = scope.pane("b" * 32, 512, [sys.executable, "-I", "fh_sandbox.py", "--", "workload"])
-        self.assertLess(argv.index("watch"), argv.index("fh_sandbox.py"))
+        argv = scope.pane("b" * 32, 512, [sys.executable, "-I", "rally_sandbox.py", "--", "workload"])
+        self.assertLess(argv.index("watch"), argv.index("rally_sandbox.py"))
         self.assertEqual(argv[-1], "workload")

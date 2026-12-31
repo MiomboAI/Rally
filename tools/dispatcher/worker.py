@@ -40,7 +40,7 @@ def status(run, session=None):
                 "entered": permit.entered(run), "session_present": present,
                 "scope_populated": scope.populated(run, None) if present is False else None}
     result = json.loads(path.read_text())
-    if result["run"] != run or result["unit"] != scope.unit(run):
+    if result["run"] != run or result["unit"] not in scope.unit_names(run):
         raise ValueError("scope identity mismatch")
     result["session_present"] = present
     if result.get("cgroup") or present is False:
@@ -186,7 +186,9 @@ def execute(op, args):
             if args.get("proof") and result["entered"]:
                 request = json.loads((folder / "approved.json").read_text())
                 checkout = Layout(Path.home(), request.get("mounts", {})).worktree(request["workspace"])
-                answer = checkout / (".fh-answer-" + run)
+                answer = checkout / (".rally-answer-" + run)
+                if not answer.is_file():
+                    answer = checkout / (".fh-answer-" + run)
                 if answer.is_file() and not answer.is_symlink() and answer.stat().st_size <= 8:
                     result["answer"] = 42 if answer.read_bytes().strip() == b"42" else None
         return result
@@ -202,7 +204,10 @@ def execute(op, args):
             return checkpoint.export(workspace, task, oid)
         scope.unit(args["run"])
         project = Path(args["workspace"]).parts[-3]
-        target = layout.workshop(project) / ".fh-recovery" / args["run"]
+        shop = layout.workshop(project)
+        target = shop / ".rally-recovery" / args["run"]
+        if not (shop / ".rally-recovery").exists() and (shop / ".fh-recovery").exists():
+            target = shop / ".fh-recovery" / args["run"]
         if target.resolve() != target:
             raise ValueError("redirected recovery directory")
         checkpoint.restore(scope.STATE / "vault.git", target, task, oid, paths,

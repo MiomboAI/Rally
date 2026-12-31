@@ -15,7 +15,7 @@
   "node": {
     "role": "worker",
     "os": "Linux",
-    "launcher": "/home/operator/.local/share/rally-tools/releases/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/fh-run",
+    "launcher": "/home/operator/.local/share/rally-tools/releases/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/rally-run",
     "slots": 2,
     "reserve_mib": 1024,
     "max_mib": 16384,

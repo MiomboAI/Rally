@@ -30,5 +30,5 @@ to a new private file. Repeat for each committed ID.
 Direct orders do not opt into cross-machine replay. An optional desk replay exercise
 requires a declared non-secret file set of at most 16 MiB. Publish a
 consistent snapshot atomically. Confirm a verified checkpoint before
-relying on recovery. A successor reads its input in `FH_CHECKPOINT_DIR`.
+relying on recovery. A successor reads its input in `RALLY_CHECKPOINT_DIR`.
 Verify the requested output before closing the task.

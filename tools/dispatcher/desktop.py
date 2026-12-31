@@ -52,7 +52,7 @@ def supervised(node):
 
 def pinned(path):
     return (isinstance(path, str) and Path(path).is_absolute() and ".." not in Path(path).parts
-            and re.search(r"/\.local/share/rally-tools/releases/[0-9a-f]{40}/fh-run$", path) is not None)
+            and re.search(r"/\.local/share/rally-tools/releases/[0-9a-f]{40}/(?:rally|fh)-run$", path) is not None)
 
 
 def policy(node):

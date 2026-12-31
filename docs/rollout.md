@@ -22,13 +22,13 @@ and evidence in private storage. Each registry row needs these values.
 | `os` | `Linux` or `Darwin` |
 | `helper` | Registered guarded helper argument vector |
 | `protocol` | `run` for framed helpers, otherwise `argv` (default) |
-| `launcher` | For execution workers, absolute path to the reviewed version's `fh-run`, set below |
+| `launcher` | For execution workers, absolute path to the reviewed version's `rally-run`, set below |
 
 Each worker must already have a clean canonical clone on `main` and a
 working `origin`. Linux workers and dedicated macOS worker accounts also
 need an existing installation. Rally checks `~/.local/share/rally-tools/`
 for the installer's `installation.json` receipt or the older
-`tools/fh_run.py` launcher. For a first installation, follow the
+launcher script (`tools/rally_run.py`, pre-rename `tools/fh_run.py`). For a first installation, follow the
 [peer guide](peers.md).
 
 An [enrolled macOS worker](native-macos.md) using an existing login locks
@@ -175,7 +175,7 @@ Run in one shell.
 set -eu
 umask 077
 REV=$(git rev-parse HEAD)
-git diff --exit-code HEAD -- tools templates/fh-lane.scope.in
+git diff --exit-code HEAD -- tools templates/rally-lane.scope.in
 dispatch() { python3 -I tools/dispatch.py --config dispatcher.json "$@"; }
 dispatch rollout "$REV" --apply
 ```
@@ -183,9 +183,9 @@ dispatch rollout "$REV" --apply
 This reaches every configured node through its existing helper. Each node
 checks its identity, platform, path, branch and clean status. Apply fetches
 `origin main`, requires the revision on that history and fast-forwards only.
-Execution workers stage Git blobs for `tools/` and `templates/fh-lane.scope.in` outside
+Execution workers stage Git blobs for `tools/` and `templates/rally-lane.scope.in` outside
 project workspaces, verify their hashes and executable bits, then publish
-the versioned directory with a relative `fh-run` symlink. The global launcher
+the versioned directory with a relative `rally-run` symlink. The global launcher
 and existing releases remain untouched. A failed run may leave a partial
 fleet upgrade or an unpublished staging directory. Keep scheduling paused,
 resolve the failed rows and repeat the same command.
@@ -258,3 +258,48 @@ restoring retired submission routes or using a launcher that lacks local
 admission. When worker protocol or schema compatibility is uncertain,
 leave the service paused and roll forward through a reviewed corrective
 commit. Never reset a worker checkout or delete a release to roll back.
+
+## fh- to rally- rename soak
+
+The confinement tooling was renamed from pre-Rally `fh-` names to
+`rally-` names (launcher `rally-run`, cache `~/.cache/rally-sandbox`,
+state `~/.local/state/rally-lanes`, `rally-lane-*`/`rally-tmux-*`
+scopes, `RALLY_*` env). During the soak both generations work:
+
+- Renamed releases ship `rally-run` plus an `fh-run` compatibility
+  symlink; pre-rename releases ship only `fh-run`. Manifest, publish
+  and installer rollback are generation-aware, so rollback across the
+  rename works with the documented procedure.
+- Identity checks accept both scope generations, so lanes launched
+  before the rename stay verifiable; briefs name both env variables;
+  `FH_*` variables are still set alongside `RALLY_*`.
+- Legacy state/cache directories win while they exist: an existing
+  `fh-lanes`/`fh-sandbox` keeps serving until moved, and creating the
+  `rally-` directory early cannot split state. Do not symlink either
+  directory; real-directory and `O_NOFOLLOW` checks reject symlinks.
+
+Required flip order: (1) desk consumers accept both launcher names;
+(2) merge and roll the renamed release to every worker (receiver
+restart at cutover; live lanes keep their `fh-` scratch and scopes);
+(3) only then point configured launchers and caller scripts at
+`rally-run`. Never point a config at `rally-run` in a pre-rename
+release, and never pair an old receiver with a renamed release's
+launcher for new attempts.
+
+Directory migration is optional during the soak and closes the
+rollback window: pre-rename code reads only `fh-lanes`/`fh-sandbox`,
+so after migrating, rolling back would start on fresh legacy
+directories and orphan the migrated state — and rolling forward
+again would legacy-win onto those fresh directories. Either defer
+migration until rollback is no longer contemplated, or move the
+directories back before any rollback. To migrate one worker: drain
+its lanes (live lanes hold brief, grant and tool-home paths into
+these directories), stop the receiver, move
+`~/.local/state/fh-lanes` to `rally-lanes` and
+`~/.cache/fh-sandbox` to `rally-sandbox`, then restart the receiver.
+If a `rally-` target already exists non-empty, do not merge blindly:
+state trees contain singletons (`vault.git`, admission records,
+mailboxes) that cannot be merged by copying; reconcile manually or
+leave the legacy directory serving. Retire the `fh-run` symlink, dual acceptance and `FH_*`
+duplicates in a later release after at least a week with no `fh-`
+scratch creation or `fh-run` launches (not before 2027-01-07).

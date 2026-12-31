@@ -18,7 +18,7 @@ class NativeBundle(unittest.TestCase):
             binary.touch()
             cli.parent.mkdir()
             cli.symlink_to(binary)
-            env = {"HOME": str(home / "isolated"), "FH_TASK": "inspection"}
+            env = {"HOME": str(home / "isolated"), "RALLY_TASK": "inspection"}
             with patch.object(subprocess, "run") as verify:
                 self.assertEqual(darwin.executable(cli.name), str(binary))
                 self.assertEqual(native_app.search_path({"agent": cli.name}, "/bin"), f"{binary.parent}:/bin")
@@ -28,11 +28,11 @@ class NativeBundle(unittest.TestCase):
                 self.assertEqual(env["HOME"], str(home / "isolated"))
                 self.assertIn(f"CONFIG={home / ('.' + cli.name)}", args)
                 self.assertNotIn('subpath (param "CONFIG")', policy)
-                env["FH_TASK"] = "a" * 32
+                env["RALLY_TASK"] = "a" * 32
                 args, policy = native_app.configure(str(binary), env, "test")
                 self.assertIn(f"TRANSCRIPT={home / ('.' + cli.name) / 'projects' / ('rally-' + 'a'*32)}", args)
                 self.assertNotIn('subpath (param "PROJECTS")', policy)
-                env["FH_TASK"] = "../other"
+                env["RALLY_TASK"] = "../other"
                 with self.assertRaises(ValueError):
                     native_app.configure(str(binary), env, "test")
                 self.assertEqual(verify.call_args.args[0][-1], str(binary))

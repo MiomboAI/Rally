@@ -144,7 +144,7 @@ def inspect(home, config, receiver, sample):
                   probe="unknown", declarations=[], links=[], meters=[], complete=False)
     try:
         launcher = Path(node["launcher"])
-        if launcher.name == "fh-run":
+        if launcher.name in ("rally-run", "fh-run") and launcher.is_symlink():
             source = bundled_skill._source(home, launcher.parent)
             result.update(launcher=launcher.parent.name, bundled=marker(home, Path(source)))
     except ERRORS:

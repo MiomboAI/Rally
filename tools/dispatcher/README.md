@@ -23,7 +23,7 @@ Omitting `workers` preserves discovery across all members. Each worker
 runs `tools/rally serve` with its local meter, pinned launcher, SQLite
 store and observer. Use Python 3.11+ and Git. Linux execution needs tmux,
 Landlock ABI 3+, cgroup v2 and a user manager supporting the
-[scope properties](../../templates/fh-lane.scope.in) and
+[scope properties](../../templates/rally-lane.scope.in) and
 `systemd-run --expand-environment=no`. See [local exercises](../../README.md).
 
 ## Execution settings
@@ -149,7 +149,7 @@ worker uses its configured `slots` and `light_only` limits. Ordinary
 worktree orders get a fresh checkout and a private tmux server.
 The desktop maintenance interface excludes destructive operations.
 
-Set the worker's `launcher` to the verified, absolute, versioned `fh-run`
+Set the worker's `launcher` to the verified, absolute, versioned `rally-run`
 outside all project workspaces. Linux preparation seeds folder trust.
 On macOS use the standard harness login and follow the
 [workspace instructions](../../docs/native-macos.md#workspaces) for
@@ -239,7 +239,7 @@ For a desk-owned task, use `dispatch status ID` to inspect the task,
 compatibility projection, effects and attempts. Use `dispatch why ID` for admission decisions.
 `dispatch cancel ID` fences future completions without signalling a
 session. A missing reply keeps the reservation. Use the worker's private
-`~/.local/state/fh-lanes/<run>/status.json` and the desk records to
+`~/.local/state/rally-lanes/<run>/status.json` and the desk records to
 reconcile an uncertain outcome. Review `latest.json`, `hygiene.json`
 and `dispatch repairs` in the private state. The `once` command takes
 the same lock as the service and can dispatch pending desk tasks.

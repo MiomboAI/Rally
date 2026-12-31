@@ -25,7 +25,8 @@ MAX_REPLY = 32768
 def local_project(home):
     """Confined sessions use the existing project grant, never a shared write grant."""
     path = Path(os.environ.get("XDG_STATE_HOME", ""))
-    if path.name == "state" and path.parent.parent == home / ".cache/fh-sandbox":
+    if path.name == "state" and path.parent.parent in (home / ".cache/rally-sandbox",
+                                                         home / ".cache/fh-sandbox"):
         return path.parent.name
     return ""
 
@@ -36,7 +37,8 @@ def directory(home, project="", *, create=False):
     if project:
         if not SLUG.fullmatch(project):
             raise ValueError("invalid request project")
-        parts = [".cache", "fh-sandbox", project, "state", "fleet-requests"]
+        base = "fh-sandbox" if os.path.lexists(home / ".cache/fh-sandbox") else "rally-sandbox"
+        parts = [".cache", base, project, "state", "fleet-requests"]
     else:
         parts = [".local", "state", "rally", "requests"]
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -165,6 +167,8 @@ def pending(home, project, limit):
 def projects(home):
     # Project mailboxes live under existing grants. directory() checks every component.
     base = home / ".cache/fh-sandbox"
+    if not os.path.lexists(base):
+        base = home / ".cache/rally-sandbox"
     if base.resolve() != base or not base.is_dir():
         return []
     return sorted(entry.name for entry in base.iterdir()

@@ -8,14 +8,26 @@ import stat
 
 from dispatcher.layout import Layout
 from dispatcher.worktree_git import PrivateGit, location
-from fh_adapters import HARNESS_STATE
+from rally_adapters import HARNESS_STATE
 
 
 def project_root(home):
     return Path(home, "projects")
 
 
-TOOL_HOME = Path(".cache", "fh-sandbox")   # one directory per project beneath it
+TOOL_HOME = Path(".cache", "rally-sandbox")   # one directory per project beneath it
+LEGACY_TOOL_HOME = Path(".cache", "fh-sandbox")   # pre-rename name, soak compat
+
+
+def tool_home_base(home):
+    """Legacy fh-sandbox wins while it exists (soak), until moved.
+
+    A symlink would fail the real-directory checks (and mailbox
+    O_NOFOLLOW opens), so fall back to the legacy directory while it
+    is the only one present; new installs get rally-sandbox."""
+    if os.path.lexists(home / LEGACY_TOOL_HOME):
+        return home / LEGACY_TOOL_HOME
+    return home / TOOL_HOME
 # Terminal, shared-memory and runtime-socket locations every interactive tool needs.
 DEVICE_FILES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx")
 RUNTIME_TREES = ("/dev/pts", "/dev/shm")
@@ -94,7 +106,7 @@ def scratch(tmpdir, home, workshop_path, uid=None):
     if not resolved.is_relative_to(workshop_path.resolve()):
         info = os.stat(resolved)
         if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
-            raise ValueError(f"tmpdir {resolved} must be private to its owner (mode 0700), as fh-run creates it")
+            raise ValueError(f"tmpdir {resolved} must be private to its owner (mode 0700), as rally-run creates it")
     return path
 
 
@@ -103,7 +115,7 @@ def scratch_base(home, workshop_path, environ, uid=None):
     uid = os.getuid() if uid is None else uid
     for candidate in (environ.get("TMPDIR"), "/tmp"):
         if candidate and os.path.isabs(candidate) and _real_dir(candidate):
-            child = Path(candidate).resolve() / "fh-scratch"
+            child = Path(candidate).resolve() / "rally-scratch"
             if not _scratch_problem(child, home, workshop_path, uid):
                 return Path(candidate)
     raise ValueError("no usable base for a per-task scratch directory ($TMPDIR or /tmp)")
@@ -145,7 +157,7 @@ def write_set(home, project, tmpdir, harnesses=(), environ=None, uid=None, *, mo
         else:
             raise ValueError("unknown write scope")
     notes = []
-    tool_home = home / TOOL_HOME / project
+    tool_home = tool_home_base(home) / project
     for path in (home / ".cache", tool_home.parent, tool_home):
         if os.path.lexists(path) and not _real_dir(path):
             raise ValueError(f"tool home {path} must be a real directory")
@@ -173,9 +185,10 @@ def write_set(home, project, tmpdir, harnesses=(), environ=None, uid=None, *, mo
     unique = tuple(unique.values())
     env, ensure = _environment(home, tmp, tool_home, environ)
     if access:
-        env.update(FH_INPUT_DIR=str(scope.STATE / "inputs" / run), FH_RETURN_DIR="")
+        env.update(RALLY_INPUT_DIR=str(scope.STATE / "inputs" / run), RALLY_RETURN_DIR="",
+                   FH_INPUT_DIR=str(scope.STATE / "inputs" / run), FH_RETURN_DIR="")
         if access == "read-only":
-            env["FH_RETURN_DIR"] = str(target)
+            env["RALLY_RETURN_DIR"] = env["FH_RETURN_DIR"] = str(target)
             if any(Path(g.path).is_relative_to(shop) or shop.is_relative_to(Path(g.path))
                    or Path(workspace).is_relative_to(Path(g.path)) for g in unique):
                 raise ValueError("read-only order has a project write grant")
