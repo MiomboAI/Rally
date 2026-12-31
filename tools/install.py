@@ -117,7 +117,8 @@ def install(*, dry_run=False, upgrade=False, rollback=None):
     if old and old != target and not (upgrade or rollback):
         raise ValueError("A different Rally revision is installed. Use --upgrade to switch the CLI and managed Rally skill.")
     result = dict(ok=True, revision=revision, command=str(alias if use_alias else link),
-                  launcher=str(target.parents[1] / "rally-run"), dry_run=dry_run, previous=old.parents[1].name if old else None)
+                  launcher=str(target.parents[1] / release.generation(files)[0][0]),
+                  dry_run=dry_run, previous=old.parents[1].name if old else None)
     if not use_alias:
         result["notice"] = f"Left group-writable {alias.parent} unchanged. Use the private command path."
     if not use_alias or shutil.which("rally") not in (str(alias), str(link)):

@@ -20,14 +20,14 @@ LEGACY_TOOL_HOME = Path(".cache", "fh-sandbox")   # pre-rename name, soak compat
 
 
 def tool_home_base(home):
-    """Existing pre-rename cache keeps serving until it is moved.
+    """Legacy fh-sandbox wins while it exists (soak), until moved.
 
     A symlink would fail the real-directory checks (and mailbox
     O_NOFOLLOW opens), so fall back to the legacy directory while it
     is the only one present; new installs get rally-sandbox."""
-    if os.path.lexists(home / TOOL_HOME) or not os.path.lexists(home / LEGACY_TOOL_HOME):
-        return home / TOOL_HOME
-    return home / LEGACY_TOOL_HOME
+    if os.path.lexists(home / LEGACY_TOOL_HOME):
+        return home / LEGACY_TOOL_HOME
+    return home / TOOL_HOME
 # Terminal, shared-memory and runtime-socket locations every interactive tool needs.
 DEVICE_FILES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx")
 RUNTIME_TREES = ("/dev/pts", "/dev/shm")

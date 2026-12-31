@@ -25,9 +25,12 @@ def _source(home, release):
     inventory_links.source_info(home, dict(kind="skill", source=source))
     # Accept pre-rename releases (fh-run -> tools/fh_run.py) during soak.
     launcher = script = None
-    for name, target in (("rally-run", "tools/rally_run.py"),
-                         ("fh-run", "tools/rally_run.py"),
-                         ("fh-run", "tools/fh_run.py")):
+    pairs = (("rally-run", "tools/rally_run.py"),
+             ("fh-run", "tools/rally_run.py"),
+             ("fh-run", "tools/fh_run.py"))
+    if os.path.lexists(release / "rally-run"):
+        pairs = pairs[:1]
+    for name, target in pairs:
         candidate = release / name
         if candidate.is_symlink() and os.readlink(candidate) == target:
             launcher, script = candidate, release / target

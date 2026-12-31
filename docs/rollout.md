@@ -28,7 +28,7 @@ Each worker must already have a clean canonical clone on `main` and a
 working `origin`. Linux workers and dedicated macOS worker accounts also
 need an existing installation. Rally checks `~/.local/share/rally-tools/`
 for the installer's `installation.json` receipt or the older
-`tools/rally_run.py` launcher. For a first installation, follow the
+launcher script (`tools/rally_run.py`, pre-rename `tools/fh_run.py`). For a first installation, follow the
 [peer guide](peers.md).
 
 An [enrolled macOS worker](native-macos.md) using an existing login locks
@@ -258,3 +258,38 @@ restoring retired submission routes or using a launcher that lacks local
 admission. When worker protocol or schema compatibility is uncertain,
 leave the service paused and roll forward through a reviewed corrective
 commit. Never reset a worker checkout or delete a release to roll back.
+
+## fh- to rally- rename soak
+
+The confinement tooling was renamed from pre-Rally `fh-` names to
+`rally-` names (launcher `rally-run`, cache `~/.cache/rally-sandbox`,
+state `~/.local/state/rally-lanes`, `rally-lane-*`/`rally-tmux-*`
+scopes, `RALLY_*` env). During the soak both generations work:
+
+- Renamed releases ship `rally-run` plus an `fh-run` compatibility
+  symlink; pre-rename releases ship only `fh-run`. Manifest, publish
+  and installer rollback are generation-aware, so rollback across the
+  rename works with the documented procedure.
+- Identity checks accept both scope generations, so lanes launched
+  before the rename stay verifiable; briefs name both env variables;
+  `FH_*` variables are still set alongside `RALLY_*`.
+- Legacy state/cache directories win while they exist: an existing
+  `fh-lanes`/`fh-sandbox` keeps serving until moved, and creating the
+  `rally-` directory early cannot split state. Do not symlink either
+  directory; real-directory and `O_NOFOLLOW` checks reject symlinks.
+
+Required flip order: (1) desk consumers accept both launcher names;
+(2) merge and roll the renamed release to every worker (receiver
+restart at cutover; live lanes keep their `fh-` scratch and scopes);
+(3) only then point configured launchers and caller scripts at
+`rally-run`. Never point a config at `rally-run` in a pre-rename
+release, and never pair an old receiver with a renamed release's
+launcher for new attempts.
+
+Directory migration, per worker, when convenient during the soak:
+stop the receiver, move `~/.local/state/fh-lanes` to `rally-lanes`
+and `~/.cache/fh-sandbox` to `rally-sandbox` (merge into the target
+first if it already exists and is non-empty), then restart the
+receiver. Retire the `fh-run` symlink, dual acceptance and `FH_*`
+duplicates in a later release after at least a week with no `fh-`
+scratch creation or `fh-run` launches (not before 2027-01-07).

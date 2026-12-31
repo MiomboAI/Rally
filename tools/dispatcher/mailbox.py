@@ -37,9 +37,7 @@ def directory(home, project="", *, create=False):
     if project:
         if not SLUG.fullmatch(project):
             raise ValueError("invalid request project")
-        base = "rally-sandbox"
-        if not (home / ".cache" / base).exists() and (home / ".cache/fh-sandbox").exists():
-            base = "fh-sandbox"
+        base = "fh-sandbox" if (home / ".cache/fh-sandbox").exists() else "rally-sandbox"
         parts = [".cache", base, project, "state", "fleet-requests"]
     else:
         parts = [".local", "state", "rally", "requests"]
@@ -168,9 +166,9 @@ def pending(home, project, limit):
 
 def projects(home):
     # Project mailboxes live under existing grants. directory() checks every component.
-    base = home / ".cache/rally-sandbox"
-    if not base.exists() and (home / ".cache/fh-sandbox").exists():
-        base = home / ".cache/fh-sandbox"
+    base = home / ".cache/fh-sandbox"
+    if not base.exists():
+        base = home / ".cache/rally-sandbox"
     if base.resolve() != base or not base.is_dir():
         return []
     return sorted(entry.name for entry in base.iterdir()

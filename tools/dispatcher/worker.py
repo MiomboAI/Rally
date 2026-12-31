@@ -40,7 +40,7 @@ def status(run, session=None):
                 "entered": permit.entered(run), "session_present": present,
                 "scope_populated": scope.populated(run, None) if present is False else None}
     result = json.loads(path.read_text())
-    if result["run"] != run or result["unit"] != scope.unit(run):
+    if result["run"] != run or result["unit"] not in scope.unit_names(run):
         raise ValueError("scope identity mismatch")
     result["session_present"] = present
     if result.get("cgroup") or present is False:
@@ -204,10 +204,10 @@ def execute(op, args):
             return checkpoint.export(workspace, task, oid)
         scope.unit(args["run"])
         project = Path(args["workspace"]).parts[-3]
-        target = layout.workshop(project) / ".rally-recovery" / args["run"]
-        legacy = layout.workshop(project) / ".fh-recovery" / args["run"]
-        if not target.exists() and legacy.exists():
-            target = legacy
+        shop = layout.workshop(project)
+        target = shop / ".rally-recovery" / args["run"]
+        if not (shop / ".rally-recovery").exists() and (shop / ".fh-recovery").exists():
+            target = shop / ".fh-recovery" / args["run"]
         if target.resolve() != target:
             raise ValueError("redirected recovery directory")
         checkpoint.restore(scope.STATE / "vault.git", target, task, oid, paths,

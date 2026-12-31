@@ -97,6 +97,8 @@ def main(argv=None):
            "HOME": str(home), "PATH": os.environ["PATH"]}
     if args.restored:
         target = shop / ".rally-recovery" / run
+        if not target.is_dir() and (shop / ".fh-recovery" / run).is_dir():
+            target = shop / ".fh-recovery" / run
         if not args.run_id or target.resolve() != target or not target.is_dir():
             parser.error("missing verified recovery input")
         env["RALLY_CHECKPOINT_DIR"] = env["FH_CHECKPOINT_DIR"] = str(target)

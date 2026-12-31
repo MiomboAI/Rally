@@ -28,10 +28,25 @@ def git(*args):
     return subprocess.check_output(["git", "--no-optional-locks", *args], timeout=30)
 
 
+LEGACY_SCOPE = Path("templates/fh-lane.scope.in")
+
+
+def generation(files):
+    """(launcher names, script) for a release tree, either generation.
+
+    Pre-rename releases ship only fh-run -> tools/fh_run.py; renamed
+    releases ship rally-run plus the fh-run compatibility symlink.
+    Rollback to a pre-rename revision must keep working."""
+    if RUN in files:
+        return LAUNCHERS, RUN
+    return ("fh-run",), LEGACY_RUN
+
+
 def manifest(revision):
     """Git object names bind both the checkout and launcher to the requested commit."""
     files = {}
-    for row in git("ls-tree", "-rz", revision, "--", "tools", str(SCOPE)).split(b"\0"):
+    for row in git("ls-tree", "-rz", revision, "--", "tools",
+                   str(SCOPE), str(LEGACY_SCOPE)).split(b"\0"):
         if not row:
             continue
         header, name = row.decode().split("\t", 1)
@@ -41,7 +56,9 @@ def manifest(revision):
                 or mode not in ("100644", "100755")):
             raise ValueError("unsupported release entry")
         files[path] = (oid, mode == "100755")
-    if not {WORKER, RUN, SCOPE}.issubset(files) or not files[RUN][1]:
+    launchers, script = generation(files)
+    scope = SCOPE if script == RUN else LEGACY_SCOPE
+    if not {WORKER, script, scope}.issubset(files) or not files[script][1]:
         raise ValueError("incomplete tools tree")
     return files
 
@@ -109,16 +126,18 @@ def publish(base, revision, files, apply, *, lock):
                 stream.write(git("show", f"{revision}:{path}"))
             item.chmod(0o700 if executable else 0o600)
         verify(staged, files)
-        for name in LAUNCHERS:
-            (staged / name).symlink_to(RUN)
+        names, script = generation(files)
+        for name in names:
+            (staged / name).symlink_to(script)
         # Serialize publication and preserve even an incomplete existing release.
         with lock.open("rb") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             if not target.exists() and not target.is_symlink():
                 staged.rename(target)
     verify(target, files)
-    link = target / "rally-run"
-    links = {target / name for name in LAUNCHERS}
+    names, script = generation(files)
+    link = target / names[0]
+    links = {target / name for name in names}
     for item in (target, *target.rglob("*")):
         if item in links:
             continue
@@ -131,9 +150,9 @@ def publish(base, revision, files, apply, *, lock):
         cache = item.parent.name == "__pycache__" and item.suffix == ".pyc" and item.is_file()
         if item.is_symlink() or not (item.is_dir() or cache):
             raise ValueError(f"unexpected release entry at {path}")
-    for name in LAUNCHERS:
+    for name in names:
         candidate = target / name
-        if (not candidate.is_symlink() or os.readlink(candidate) != str(RUN)
+        if (not candidate.is_symlink() or os.readlink(candidate) != str(script)
                 or not os.access(candidate, os.X_OK)):
             raise ValueError("unverified launcher")
     return str(link)
