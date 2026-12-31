@@ -458,6 +458,34 @@ class NativeWorker(unittest.TestCase):
         with self.assertRaises(ValueError):
             darwin.enrollment(LOGIN)
 
+    def test_probe_compiles_with_the_installed_sdk_without_starting_discovery(self):
+        dev = self.root / "Developer"
+        self.enterContext(patch.object(seatbelt, "DEVELOPER_DIR", str(dev)))
+        self.assertEqual(darwin._compiler(), ["/usr/bin/xcrun", "--no-cache", "--sdk", "macosx", "clang"])
+        clang = dev / "Toolchains/XcodeDefault.xctoolchain/usr/bin/clang"
+        sdk = dev / "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+        header = sdk / "usr/include/sys/types.h"
+        for path in (clang, header):
+            path.parent.mkdir(parents=True)
+            path.touch()
+        child = Mock(returncode=0)
+        with patch.object(darwin, "authorize", return_value=self.root / "policy"), \
+                patch.object(darwin, "executable"), patch.object(seatbelt, "start", return_value=child) as start:
+            self.assertTrue(darwin.verify(NATIVE, compile_check=True)["compiler_verified"])
+            self.assertEqual(start.call_args.args[0], [str(clang), "-isysroot", str(sdk), "-fno-modules",
+                                                       "-x", "c", "-fsyntax-only", "-"])
+            self.assertTrue(start.call_args.kwargs["probe"])
+            self.assertIn(b"<sys/types.h>", child.communicate.call_args.args[0])
+            child.returncode = 1
+            with self.assertRaisesRegex(ValueError, "SDK unavailable"):
+                darwin.verify(NATIVE, compile_check=True)
+            self.assertEqual(start.call_count, 2)  # Never bypass a failed check.
+        outside = self.root / "other"
+        clang.rename(outside)
+        clang.symlink_to(outside)
+        with self.assertRaisesRegex(ValueError, "developer tool"):
+            darwin._compiler()
+
     def test_existing_user_probes_run_compiler_with_the_measured_limits(self):
         with patch.object(darwin, "authorize", return_value=self.root / "policy"), \
                 patch.object(darwin, "executable"), patch.object(darwin_process, "snapshot", return_value=range(300)), \
