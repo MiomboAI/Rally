@@ -1,5 +1,7 @@
 """Verify the scope is in the pane, wraps confinement and never wraps tmux."""
 from pathlib import Path
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,6 +11,44 @@ from tools.dispatcher import scope
 
 
 class ScopeTests(unittest.TestCase):
+    def test_unchanged_samples_only_write_heartbeats_but_never_defer_events_or_exit(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(scope.subprocess, "Popen") as popen:
+            root = Path(tmp)
+            run = "2" * 32
+            status = root / run / "status.json"
+            writes = []
+            now = 0
+            atomic = scope.atomic
+
+            def publish(path, data):
+                if path == status:
+                    writes.append((now, data.get("peak_bytes"), data.get("memory_events", {}).get("oom_kill")))
+                atomic(path, data)
+
+            def wait(**kwargs):
+                nonlocal now
+                now += 1
+                if now == 1:
+                    atomic(root / run / "limits.json", {"cgroup": str(root)})
+                if now == 15:
+                    atomic(root / run / "last.json", {})
+                    return 0
+                raise subprocess.TimeoutExpired("fixture", 0.2)
+
+            def measurement(_):
+                return dict(peak_bytes=1024 if now < 3 else 2048,
+                            memory_events={"oom_kill": int(now >= 4)}, observed=now)
+
+            popen.return_value.wait.side_effect = wait
+            with patch.object(scope.time, "monotonic", side_effect=lambda: now), \
+                 patch.object(scope, "atomic", side_effect=publish), \
+                 patch.object(scope, "metrics", side_effect=measurement), \
+                 patch.object(scope, "population", return_value=False):
+                self.assertEqual(scope.supervise(run, 512, ["fixture"], root), 0)
+            self.assertEqual(writes, [(0, None, None), (1, 1024, 0), (3, 2048, 0), (4, 2048, 1),
+                                      (14, 2048, 1), (15, 2048, 1)])
+            self.assertTrue(json.loads(status.read_text())["ended"])
+
     def test_limits_and_identity(self):
         props = scope.properties(512)
         self.assertEqual(props["MemoryHigh"], "384M")

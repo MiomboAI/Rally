@@ -42,10 +42,7 @@ def source_info(home, item):
 def describe(home, item, owned):
     source, stamp = source_info(home, item)
     target, name = relative(item["target"]), item["name"]
-    with directory(home, target) as fd:
-        info = os.fstat(fd)
-        if info.st_uid != os.getuid() or info.st_mode & 0o022:
-            raise ValueError("untrusted destination")
+    with directory(home, target, trusted=True) as fd:
         digest, current = inspect_link(fd, name)
     token = fingerprint([item, digest, stamp, owned])
     actions = []
@@ -72,7 +69,7 @@ def apply(home, item, owned, action, token):
         raise ValueError("stale registration")
     name = item["name"]
     source, _ = source_info(home, item)
-    with directory(home, relative(item["target"])) as fd:
+    with directory(home, relative(item["target"]), trusted=True) as fd:
         if action == "install":
             os.symlink(source, name, dir_fd=fd)
         else:

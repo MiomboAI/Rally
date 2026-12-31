@@ -8,7 +8,7 @@ from unittest.mock import patch
 import uuid
 
 from tests.conformance_fixture import deployment
-from tools.dispatcher import orders, peer, workspace
+from tools.dispatcher import cli_views, dashboard_dispatch, doctor, orders, peer, queue_reasons, workspace
 from tools.dispatcher.store import Store
 
 
@@ -64,6 +64,65 @@ class QueueWorkspace(unittest.TestCase):
             else:
                 self.assertEqual(result["amended"], task)
                 self.assertEqual(self.store.get(task)["job"]["repo"], "second")
+
+    def test_link_only_is_reported_without_following_it_or_exposing_a_target(self):
+        old = self.home / "projects" / "sample-old"
+        old.mkdir()
+        (old / "sample-old").symlink_to(self.first)
+        (old / "reports").symlink_to(old / "missing")
+        row = self.request("load", project="sample-old", placement=True)
+        self.assertFalse(row["project_available"])
+        self.assertEqual(row["project_blocker"], workspace.LINK_ONLY)
+        self.assertNotIn(str(self.first), str(row))
+        self.assertEqual(queue_reasons.code(row["project_blocker"]), "project_link")
+        self.assertIn("current project", dashboard_dispatch._reason(row["project_blocker"]))
+        report = doctor.Report()
+        self.assertFalse(doctor.checkout(report, "node-a", row))
+        self.assertIn("--new-project", report.data["checks"][-1]["detail"])
+        self.assertEqual(self.request("load", project="sample-old", repo="other", placement=True)["project_blocker"],
+                         "canonical clone missing for project")
+        self.assertTrue((old / "sample-old").is_symlink())
+        (old / "current" / ".git").mkdir(parents=True)
+        self.assertTrue(self.request("load", project="sample-old", placement=True)["project_available"])
+
+    def test_origin_can_amend_unstarted_project_after_a_rename(self):
+        previous = self.home / "projects" / "sample-old"
+        previous.mkdir()
+        (previous / "first").symlink_to(self.first)
+        task = self.request("submit", **dict(self.order, project="sample-old"))["id"]
+        view = self.request("status", task=task)
+        self.assertIn("--new-project", cli_views.render("status", view))
+        original = orders.destinations(self.store.get(task)["job"], self.nodes, self.samples)
+        self.assertTrue(self.store.plan(task, original))
+        for invalid in ("typo", None, "one/../two", "../sample", "sample-old"):
+            denied = self.request("amend", task=task, revision=0, change=dict(project=invalid))
+            self.assertIn("error", denied)
+            self.assertEqual(self.store.get(task)["job"], original)
+        change = dict(request=uuid.uuid4().hex, target="node-a",
+                      body=dict(action="amend", task=task, revision=0, change=dict(project="sample")))
+        self.assertIn("error", self.worker.accept("node-a", change))
+        for _ in range(2):
+            self.assertEqual(self.worker.accept("node-b", change)["revisions"], 1)
+        current = self.store.get(task)["job"]
+        self.assertEqual(current, dict(original, project="sample", targets={}, revisions=1))
+        self.assertFalse(self.store.plan(task, original))
+        self.assertEqual(len(self.store.rows("SELECT * FROM amendment")), 1)
+        updated = orders.destinations(current, self.nodes, self.samples)
+        self.assertEqual(updated["targets"]["node-a"], str(self.project / "worktrees" / ("order-" + task)))
+        self.assertEqual(self.request("status", task=task)["task"]["project"], "sample")
+        self.assertFalse((previous / "worktrees").exists())
+
+    def test_project_is_immutable_for_confined_groups_workflows_and_attempts(self):
+        for more, project in (({}, "sample"), ({"agents": 2}, ""), ({"workflow": "plan"}, "")):
+            message = dict(request=uuid.uuid4().hex, target="node-a", project=project,
+                           body=dict(self.order, action="submit", **more))
+            task = self.worker.accept("node-b", message)["id"]
+            update = dict(message, request=uuid.uuid4().hex, body=dict(
+                action="amend", task=task, revision=0, change={"project": "sample-new"}))
+            self.assertIn("standalone", self.worker.accept("node-b", update)["error"])
+        task, _, attempt = self.reserve()
+        self.store.finish(attempt, failure="preparation")
+        self.assertIn("standalone", self.request("amend", task=task, revision=0, change={"project": "sample-new"})["error"])
 
     def test_explicit_worktree_needs_marker_matching_branch_and_free_workspace(self):
         base = self.project / "worktrees"

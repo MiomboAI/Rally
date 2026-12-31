@@ -152,6 +152,11 @@ class Engine:
         native = sample.get("os") == "Darwin"
         if native and sample.get("native") != desktop.policy(self.routes.nodes[attempt["machine"]]):
             raise ValueError("native route changed during supervision")
+        # A cancellation rejects results immediately. Avoid a separate worker
+        # process per live local scope. Only the full probe can release a slot.
+        if (not native and row["state"] == "cancelled" and
+                (holds := getattr(self.routes, "holds_cancelled", None)) and holds(attempt) is True):
+            return
         status = self.routes.request(attempt["machine"], "status",
                                      dict(run=run, proof=proof, session=attempt.get("session"),
                                           collect=row["state"] == "running" and job.get("scope") == "read-only"))

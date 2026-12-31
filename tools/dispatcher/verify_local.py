@@ -91,6 +91,11 @@ def _links(home, views, expected, owners):
                 digest, _ = inventory_links.inspect_link(fd, "rally")
             if digest is None:
                 raise FileNotFoundError
+            try:
+                with sync_local.directory(home, root, trusted=True):
+                    pass
+            except sync_local.UntrustedDirectory:
+                row["unsafe_directory"] = True
             if receipt:
                 row["ownership"] = "owned" if digest == receipt and str(root) == directory else "changed"
             else:

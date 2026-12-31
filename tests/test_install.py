@@ -152,6 +152,14 @@ class InstallerTests(unittest.TestCase):
         link = root / "rally"
         view = dict(skills=dict(directory=".agents/skills", entries={"rally": str(first.relative_to(self.home))}),
                     mcp=dict(registry="example.json", table="servers", names=[]))
+        # A group umask can leave the intermediate directory writable even
+        # when the leaf has mode 0700. Only the fixture owner can correct it.
+        root.parent.chmod(0o775)
+        refused = sync_local.repair(self.home, {"sample": view}, {"sample": ["skill/rally"]})
+        self.assertEqual(refused["linked"], {})
+        self.assertFalse(os.path.lexists(link))
+        self.assertEqual(root.parent.stat().st_mode & 0o777, 0o775)
+        root.parent.chmod(0o755)
         sync_local.repair(self.home, {"sample": view}, {"sample": ["skill/rally"]})
         self.assertEqual(link.readlink(), first)
         extra = self.home / ".pi/agent/skills/rally"

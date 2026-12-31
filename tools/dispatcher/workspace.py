@@ -10,21 +10,31 @@ import subprocess
 from .layout import Layout, component
 
 
+LINK_ONLY = "checkout link is not an approved project mount"
+
+
 def repository(layout, project, repo=None):
     try:
         shop = layout.workshop(project)
     except FileNotFoundError as exc:
         raise ValueError("canonical clone missing for project") from exc
-    choices = []
+    choices, skipped_link = [], False
     for entry in shop.iterdir():
-        if (not component(entry.name) or entry.name == "worktrees" or repo and entry.name != repo
-                or entry.is_symlink() and f"{project}/{entry.name}" not in layout.mounts):
+        if not component(entry.name) or entry.name == "worktrees" or repo and entry.name != repo:
+            continue
+        if entry.is_symlink() and f"{project}/{entry.name}" not in layout.mounts:
+            # A compatibility link after a rename grants no write access.
+            # Never follow it, or infer a new destination from its target.
+            if entry.name == (repo or project):
+                skipped_link = True
             continue
         if entry.is_dir():
             candidate = layout.directory(project, entry.name)
             marker = candidate / ".git"
             if marker.exists() and stat.S_ISDIR(marker.lstat().st_mode):
                 choices.append(candidate)
+    if not choices and skipped_link:
+        raise ValueError(LINK_ONLY)
     if len(choices) != 1:
         raise ValueError("multiple canonical clones, specify --repo" if choices else "canonical clone missing")
     return choices[0]

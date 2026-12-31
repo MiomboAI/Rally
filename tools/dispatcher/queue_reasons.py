@@ -6,6 +6,7 @@ diagnostics here, never in the scheduler. Unknown text conveys no capacity.
 from __future__ import annotations
 
 from . import orders
+from .workspace import LINK_ONLY
 
 
 _PREFIXES = {
@@ -14,6 +15,7 @@ _PREFIXES = {
     "session_limit": ("session limit (", "dedicated local limit reached ("),
     "workspace_busy": ("workspace reserved",),
     "project_ambiguous": ("multiple canonical clones",),
+    "project_link": (LINK_ONLY,),
     "project_missing": ("canonical clone missing", "project unknown outside a project context"),
     "project_base": ("project base changed", "ordered project base changed"),
     "project_unavailable": ("project checkout unavailable", "worker project root unknown",

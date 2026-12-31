@@ -102,6 +102,18 @@ class FleetCheckTests(unittest.TestCase):
         self.assertEqual((stale["declared"], stale["ownership"], stale["content"]), (False, "external", "differs"))
         self.assertEqual(row["meters"][0]["state"], "exhausted")
 
+    def test_link_at_current_revision_still_reports_writable_parent_without_paths(self):
+        self.root.parent.chmod(0o775)
+        row = self.verify()
+        self.assertEqual(row["state"], "attention")
+        self.assertFalse(row["links"][0]["ok"])
+        self.assertIs(row["links"][0]["unsafe_directory"], True)
+        summary = fleet_check.render(dict(revision=self.revision, machines={"worker": row}))
+        self.assertIn("write access", summary)
+        self.assertNotIn(str(self.root), summary)
+        self.root.parent.chmod(0o755)
+        self.assertEqual(self.verify()["state"], "verified")
+
     def test_two_pi_meters_are_distinct_without_revealing_roster_or_provider_keys(self):
         self.node["pools"] = {"pi": "private-label", "pi-sensitive": "private-other"}
         self.peer.config.update(glm_pool="private-label")

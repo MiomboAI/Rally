@@ -17,7 +17,7 @@ from .engine import Engine
 from .routes import Routes
 from .placement import check_capabilities, load_blocker, occupied_sessions, pending_mib, pool_blocker, rank, session_limit
 from .layout import Layout, project_mounts
-from .workspace import base_matches, check_correction, repository
+from .workspace import LINK_ONLY, base_matches, check_correction, repository
 from .store import Store
 
 
@@ -48,7 +48,7 @@ def checkout_problem(node, order, *, correction=False):
             return "wrong branch for requested worktree"
         if str(exc) in ("canonical clone missing", "canonical clone missing for project"):
             return "canonical clone missing for project"
-        if str(exc) in ("multiple canonical clones, specify --repo",
+        if str(exc) in (LINK_ONLY, "multiple canonical clones, specify --repo",
                         "prepared workspace does not match the requested repository"):
             return str(exc)
         return "project checkout unavailable"
@@ -67,6 +67,20 @@ class LocalRoutes(Routes):
 
     def checkout_problem(self, job):
         return checkout_problem(self.nodes[self.name], job)
+
+    def holds_cancelled(self, attempt):
+        """A populated local scope can only keep an existing reservation."""
+        if attempt["machine"] != self.name or self.nodes[self.name]["os"] != "Linux":
+            return False
+        from . import worker
+        try:
+            # Omit the session argument. A positive cgroup reading needs no
+            # tmux census, terminal contents, review output or subprocess.
+            status = worker.status(attempt["run"])
+            return (status.get("scope_populated") is True and status.get("exec_verified") is True
+                    and not status.get("ended") and not status.get("failure"))
+        except (AttributeError, *mesh.ERRORS):
+            return False
 
     def recorded(self, node):
         return (desktop.pinned(node["launcher"]) and self.worker.is_file()
