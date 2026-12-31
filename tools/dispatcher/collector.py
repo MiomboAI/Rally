@@ -1,18 +1,14 @@
 """Read the active Codex app-server observations. Never start a thread or turn."""
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import platform
 import selectors
-import stat
 import subprocess
-import threading
 import time
-import uuid
 
-from . import mailbox, meter, orders
+from . import mailbox, meter, orders, refresh
 from .placement import number
 
 HARNESS = "codex"
@@ -147,21 +143,6 @@ def probe(directory):
                 proc.wait()
 
 
-def publish(fd, name, pool_id, data):
-    """Replace only this collector's own private observation."""
-    try:
-        previous = mailbox.read(fd, name, mailbox.MAX_REQUEST)
-    except FileNotFoundError:
-        mailbox.publish(fd, name, data, mailbox.MAX_REQUEST)
-    else:
-        if not isinstance(previous, dict) or previous.get("source") != data["source"] or set(previous.get("pools", {})) != {pool_id}:
-            raise ValueError("The collector path is occupied by another file.")
-        temp = ".meter-" + uuid.uuid4().hex
-        mailbox.publish(fd, temp, data, mailbox.MAX_REQUEST)
-        os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
-        os.fsync(fd)
-
-
 def collect(fd, path, pool_id, *, local_slots=None):
     started = time.time()
     try:
@@ -179,7 +160,7 @@ def collect(fd, path, pool_id, *, local_slots=None):
             row["issue"] = "login_changed"
         reason = str(exc) if isinstance(exc, ObservationError) else "Cannot confirm Codex observations. Check CLI and login."
     source = LOGIN_SOURCE if local_slots is not None else SOURCE
-    publish(fd, path.name, pool_id, dict(source=source, observed_at=started, pools={pool_id: row}))
+    refresh.publish(fd, path.name, pool_id, dict(source=source, observed_at=started, pools={pool_id: row}))
     if reason:
         # A valid exhausted reading has been published. Failure to observe is a
         # different outcome, even when both prevent new work.
@@ -190,13 +171,10 @@ def collect(fd, path, pool_id, *, local_slots=None):
 
 def _refresh_due(fd, config, config_path, path, now):
     """Check the owner's opt-in and evidence under the same lock as collect --watch."""
-    roster_fd = os.open(config_path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
-    with os.fdopen(roster_fd, "rb") as roster:
-        info = os.fstat(roster_fd)
-        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid()
-                or info.st_mode & 0o077 or info.st_size > 1024 * 1024):
-            return False
-        current = json.loads(roster.read(1024 * 1024 + 1))
+    try:
+        current = refresh.saved(fd, config_path.name)
+    except ValueError:
+        return False
     if (current.get("recover_login") is not True or current.get("login_cache") != str(path)
             or current.get("login_pool") != config["login_pool"]
             or current.get("members") != config.get("members")
@@ -256,116 +234,29 @@ def run(config, config_path, *, watch, recovery=False, measurement=False):
             or node.get("pools") != {HARNESS: pool_id} or node.get("pool")
             or config.get("pool_cache") != str(path) or config.get("shares") or config.get("provider_cache") is not None):
         raise ValueError("Use a worker roster created with --dedicated. Shared pools need their own measured meter.")
-    if path.parent.resolve() != path.parent:
-        raise ValueError("Use a private directory without redirections.")
-    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        info = os.fstat(fd)
-        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise ValueError("Collection requires an owned private roster directory (0700).")
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError("Another collector is using this directory.") from None
-        if recovery:
-            if not _refresh_due(fd, config, config_path, path, time.time()):
-                return 0
-            result = collect(fd, path, pool_id, local_slots=local_slots)
-            return int(not (result["ok"] or result.get("measured")))
-        while True:
-            result = collect(fd, path, pool_id, local_slots=local_slots)
-            print(json.dumps(result), flush=True)
-            if not watch:
-                return int(not (result["ok"] or (measurement and result.get("measured"))))
-            time.sleep(30)
+        with refresh.locked(path.parent) as fd:
+            if recovery:
+                if not _refresh_due(fd, config, config_path, path, time.time()):
+                    return 0
+                result = collect(fd, path, pool_id, local_slots=local_slots)
+                return int(not (result["ok"] or result.get("measured")))
+            while True:
+                result = collect(fd, path, pool_id, local_slots=local_slots)
+                print(json.dumps(result), flush=True)
+                if not watch:
+                    return int(not (result["ok"] or (measurement and result.get("measured"))))
+                time.sleep(30)
     except KeyboardInterrupt:
         return 130
-    finally:
-        os.close(fd)
 
 
-class DemandRefresh:
-    """Join one bounded local refresh on placement for an opted-in account."""
-
+class DemandRefresh(refresh.DemandRefresh):
     def __init__(self, config, config_path, wake):
-        self.config, self.path, self.wake = config, config_path, wake
-        self.lock, self.pending = threading.Lock(), None
-        self.retry, self.delay = 0, 5
+        super().__init__(config, config_path, wake, harness=HARNESS, pool_key="login_pool")
 
-    def _attempt(self, event):
-        success = False
-        try:
-            success = not run(self.config, self.path, watch=False, recovery=True)
-        except (OSError, ValueError, KeyError, AttributeError, TypeError, OverflowError, RuntimeError):
-            pass  # Watcher owns the lock, opt-in changed or observation failed.
-        finally:
-            with self.lock:
-                self.retry = time.monotonic() + self.delay
-                self.delay = 5 if success else min(60, self.delay * 2)
-                self.pending = None
-                event.set()
-            self.wake.set()
+    def enabled(self):
+        return self.config.get("recover_login") is True and super().enabled()
 
-    def _join(self):
-        with self.lock:
-            if self.pending is None and time.monotonic() >= self.retry:
-                event = threading.Event()
-                self.pending = event
-                try:
-                    threading.Thread(target=self._attempt, args=(event,), daemon=True).start()
-                except RuntimeError:
-                    self.pending = None
-                    self.retry = time.monotonic() + 5
-            return self.pending
-
-    def refresh_after(self):
-        """Receiver cooldown only. A scheduled collector can publish sooner."""
-        with self.lock:
-            remaining = self.retry - time.monotonic()
-            if self.pending is None and remaining > 0:
-                return {HARNESS: time.time() + remaining}
-        return {}
-
-    def _read(self):
-        pool = self.config["login_pool"]
-        try:
-            row = meter.configured(self.config, pool, self.config["node"]["ttl"], include_quota=True)
-            return row, None
-        except meter.PoolUnavailable as exc:
-            denied = dict(id=pool, declared_for=HARNESS, harness=HARNESS, reason=exc.reason, **exc.quota)
-            if exc.model:
-                denied["model"] = exc.model
-            if exc.until:
-                denied["until"] = exc.until
-            return None, denied
-        except (OSError, ValueError, KeyError, AttributeError, TypeError, OverflowError, RecursionError):
-            return None, dict(id=pool, declared_for=HARNESS, harness=HARNESS,
-                              reason="unverified provider evidence")
-
-    def snapshot(self, report, name, *, timeout=1):
-        """Replace just this meter in a private copy, keeping the original host probe and its age."""
-        sample = report.get("samples", {}).get(name, {})
-        if (not self.path or self.config.get("recover_login") is not True or platform.system() != "Linux"
-                or not self.config.get("login_pool") or "pools" not in sample or sample.get("error")):
-            return report
-        row, denied = self._read()
-        if denied and denied["reason"].startswith(("active login observation", "active login or quota")):
-            event = self._join()
-            if event:
-                completed = event.wait(timeout)
-                row, denied = self._read()
-                if not completed and denied and denied["reason"].startswith("active login "):
-                    denied["reason"] = "active login refresh pending"
-        pool = self.config["login_pool"]
-        available = {k: v for k, v in sample["pools"].items() if k != pool}
-        unavailable = [p for p in sample.get("unavailable_pools", ()) if p.get("id") != pool]
-        if row:
-            available[pool] = row
-        else:
-            unavailable.append(denied)
-        current = dict(sample, pools=available, unavailable_pools=unavailable,
-                       provider_refresh_after=self.refresh_after() if denied else {})
-        current.pop("pool", None)
-        if available:
-            current["pool"] = next(iter(available.values()))
-        return dict(report, samples={**report["samples"], name: current})
+    def collect(self):
+        return not run(self.config, self.path, watch=False, recovery=True)

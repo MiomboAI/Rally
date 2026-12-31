@@ -11,7 +11,7 @@ import threading
 import time
 import traceback
 
-from . import (amend, client, collector, currency, desktop, intake, mailbox, mesh, meter, orders, packets, preflight, provider_wait, record,
+from . import (amend, client, collector, currency, desktop, glm, intake, mailbox, mesh, meter, orders, packets, preflight, provider_wait, record,
                reassignment, rebalance, resources, scope, setup_cli, supervision, sync, wire)
 from .engine import Engine
 from .routes import Routes
@@ -104,6 +104,9 @@ class LocalRoutes(Routes):
             pass
         if refresh := getattr(self, "login_refresh", None):
             sample["provider_refresh_after"] = refresh.refresh_after()
+        if refresh := getattr(self, "glm_refresh", None):
+            refresh.poll()
+            sample.setdefault("provider_refresh_after", {}).update(refresh.refresh_after())
         # A shared account has disjoint worker allocations. Nobody borrows
         # another worker's share during a partition.
         for pool in sample.get("pools", {}).values():
@@ -265,7 +268,7 @@ class Destination:
         self.inputs = threading.Lock()
         self.inventory_lock = threading.Lock()
         self.report = {}
-        self.login_refresh = None
+        self.login_refresh = self.glm_refresh = None
         self.intake_config = dict(config, nodes={k: {} for k in config["members"]})
 
     def stream(self, source, request, sock):
@@ -360,6 +363,8 @@ class Destination:
                 report = self.report
                 if self.login_refresh and body.get("placement") and body.get("check_login", True):
                     report = self.login_refresh.snapshot(report, self.name)
+                if self.glm_refresh and body.get("placement") and body.get("check_glm") is True:
+                    report = self.glm_refresh.snapshot(report, self.name, timeout=4)
                 result = snapshot(store, self.name, report, node, self.config.get("default_mib", 1024))
                 result["receiver_revision"] = self.receiver_revision
                 if self.config.get("node", {}).get("os") == "Linux" and (
@@ -433,8 +438,10 @@ class Destination:
                             scope.atomic(path, request["bundle"])
             report = self.report
             if (action in ("submit", "adopt") and self.login_refresh
-                    and body.get("harness", collector.HARNESS) == collector.HARNESS):
+                    and body.get("harness", collector.HARNESS) == collector.HARNESS and not glm.requested(body)):
                 report = self.login_refresh.snapshot(report, self.name)
+            if action in ("submit", "adopt") and self.glm_refresh and glm.requested(body):
+                report = self.glm_refresh.snapshot(report, self.name, timeout=4)
             item = dict(body=body, at=store.clock())
             result = intake.respond(store, self.intake_config, source, project, key, item,
                                     check=lambda job: self.assess(store, job, report),
@@ -496,6 +503,9 @@ def serve(config, root, *, config_path=None):
                 peer.login_refresh = collector.DemandRefresh(config, config_path, peer.wake)
                 peer.routes.login_refresh = peer.login_refresh
                 threading.Thread(target=collector.recover, args=(config, config_path), daemon=True).start()
+            if config.get("glm_pool"):
+                peer.glm_refresh = glm.DemandRefresh(config, config_path, peer.wake)
+                peer.routes.glm_refresh = peer.glm_refresh
             threading.Thread(target=peer.run, daemon=True).start()
             threading.Thread(target=deliver, args=(config,), daemon=True).start()
             listener.serve_forever()

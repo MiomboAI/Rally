@@ -102,31 +102,38 @@ def login_slots(config):
 
 def login_evidence(config, now, provider_evidence):
     """Resolve models from the same login as admission. Keep other meters independent."""
-    from .collector import HARNESS
-    pool = config["login_pool"]
-    node = config.get("node", {})
+    from . import collector, glm
+    if config.get("glm_pool"):
+        key, harness, provider = "glm_pool", glm.HARNESS, glm.PROVIDER
+    else:
+        key, harness, provider = "login_pool", collector.HARNESS, None
     external = dict(config)
-    external.pop("login_pool")
+    pool = external.pop(key)
+    identity = dict(harness=harness)
+    if provider:
+        identity["provider"] = provider
     pools, best = {}, {}
-    if (config.get("provider_cache") or config.get("pool_cache")) != config.get("login_cache"):
-        try:
-            data = provider_evidence(external, now)
-        except ValueError:
-            pass  # This meter being unavailable must not strand the active login.
-        else:
-            pools.update({key: row for key, row in data["pools"].items()
-                          if key != pool and row.get("harness") != HARNESS})
-            best.update({k: v for k, v in data["best_models"].items() if k != HARNESS})
     try:
-        observed = configured(config, pool, node.get("ttl", 90), now)
-        row = dict(harness=HARNESS, model_verified=True, model=observed["model"])
+        data = provider_evidence(external, now)
+    except ValueError:
+        pass  # A failed sibling meter must not strand an independent login.
+    else:
+        pools.update({k: row for k, row in data["pools"].items()
+                      if k != pool and (row.get("harness") != harness or
+                                        (provider and row.get("provider") != provider))})
+        best.update({k: v for k, v in data["best_models"].items() if k != harness})
+    try:
+        observed = configured(config, pool, config["node"].get("ttl", 90), now)
+        row = dict(identity, model_verified=True, model=observed["model"])
     except PoolUnavailable as exc:
-        row = dict(harness=HARNESS, status="unavailable", model_verified=False)
+        row = dict(identity, status="unavailable", model_verified=False)
         if exc.reason == SIGNED_OUT:
             row["auth_state"] = "signed_out"
         elif exc.model and exc.reason in ("pool capped", "pool exhausted"):
             row.update(status="exhausted", model=exc.model, model_verified=True)
     pools[pool] = row
+    if provider and row["model_verified"]:
+        best[harness] = row["model"]
     return dict(pools=pools, best_models=best)
 
 
@@ -136,6 +143,11 @@ def configured(config, pool, ttl, now=None, *, include_quota=False):
     provider_path = config.get("provider_cache")
     if dedicated and (config.get("shares") or provider_path is not None):
         raise ValueError("provider evidence for a dedicated pool cannot use shares or provider_cache")
+    if config.get("glm_pool") == pool or (
+            any(k in config for k in ("glm_slots", "glm_cache")) and
+            config.get("node", {}).get("pools", {}).get("pi") == pool):
+        from . import glm
+        return glm.configured(config, ttl, now, include_quota=include_quota)
     if config.get("login_pool") == pool:
         from .collector import HARNESS
         slots = login_slots(config)
@@ -153,6 +165,10 @@ def configured(config, pool, ttl, now=None, *, include_quota=False):
                       else "active login or quota not verified, check rally collect")
             raise PoolUnavailable(reason, pool, dict(harness=HARNESS), until=now + ttl) from None
     row = read(config["pool_cache"], pool, ttl, now, provider_path, dedicated=dedicated, include_quota=include_quota)
+    if config.get("glm_pool"):
+        from . import glm
+        if row["harness"] == glm.HARNESS and row.get("provider") == glm.PROVIDER:
+            raise ValueError("provider GLM conflicts with another meter for this login")
     if config.get("login_pool"):
         from .collector import HARNESS
         if row["harness"] == HARNESS:

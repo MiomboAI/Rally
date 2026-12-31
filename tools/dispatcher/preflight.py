@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import time
 
-from . import collector, mailbox, orders, provider_wait, queue_reasons, resources, scope
+from . import collector, glm, mailbox, orders, provider_wait, queue_reasons, resources, scope
 
 
 SETTINGS = ("harness", "model", "effort", "provider", "fast", "persistent")
@@ -45,7 +45,9 @@ def resolve(config, settings, now):
 def hint(key, project, order):
     fields = ("project", "repo", "kind", "requires", "heavy", "mib", "capture_changes", "base_commit")
     query = {k: order[k] for k in fields if k in order}
-    if order.get("harness", collector.HARNESS) != collector.HARNESS:
+    if glm.requested(order):
+        query.update(check_glm=True, check_login=False)
+    elif order.get("harness", collector.HARNESS) != collector.HARNESS:
         query["check_login"] = False
     if order.get("worktree"):
         query.update(worktree=order["worktree"], branch=order["branch"])
@@ -56,7 +58,7 @@ def probe(network, query, order, *, target=None):
     """Recheck only a matching provider that expired in transit or is still refreshing."""
     reports = {target: network.query(target, query)} if target else network.gather(query)
     now = time.time()
-    harness = order.get("harness", collector.HARNESS)
+    harness = glm.HARNESS if glm.requested(order) else order.get("harness", collector.HARNESS)
 
     def due(row):
         if (row.get("state") not in ("idle", "busy", "full") or row.get("unreachable")

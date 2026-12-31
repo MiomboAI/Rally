@@ -74,6 +74,8 @@ def pool_blocker(pool, reserved):
         return None
     if pool.get("active_login"):
         return f"session limit ({reserved}/{pool['local_limit']} worker slots occupied)"
+    if "local_limit" in pool and pool.get("harness") == "pi":
+        return f"session limit ({reserved}/{pool['local_limit']} local Pi slots occupied)"
     if "local_limit" in pool:
         return f"dedicated local limit reached ({reserved}/{pool['local_limit']} reserved)"
     if "worker_share" in pool:

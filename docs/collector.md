@@ -1,4 +1,8 @@
-# Collect Codex login and quota observations
+# Collect login and quota observations
+
+For Pi workers, see [Check GLM Coding Plan quota](#check-glm-coding-plan-quota).
+
+## Codex
 
 On a Linux worker with a standard Codex installation signed in through
 ChatGPT, Rally can follow the login in the receiver's own environment.
@@ -148,3 +152,57 @@ If the account or model cannot be confirmed, check the installed CLI
 version, account type, login environment and network. Use an external
 meter if the provider requires a different quota bucket or a custom
 model provider.
+
+## Check GLM Coding Plan quota
+
+A Linux receiver with Pi and an existing `zai-coding-cn` login can check
+`glm-5.4` directly. The worker needs a private Pi auth file and a Pi
+version that supports `auth check --json --credentials --no-refresh`.
+Confirm the model appears in `pi --list-models glm-5.4` on that worker.
+Run `pi auth check --provider zai-coding-cn --model glm-5.4 --no-refresh`
+to check readiness without printing a credential.
+
+Opt in on each worker separately. Use a distinct entry such as
+`"pi": "pool-b"` in `node.pools`, keep Pi in `node.capabilities` and set
+these top-level fields in the private roster.
+
+```json
+{
+  "glm_pool": "pool-b",
+  "glm_cache": "/home/operator/.local/state/rally/config.json.glm",
+  "glm_slots": 1
+}
+```
+
+Append `.glm` to the absolute path of the roster. Use a private directory
+(0700) and roster (0600). Leave this pool out of `shares`. Keep other
+provider declarations and their meters intact. The example allows one
+local reservation, subject to the worker's session, load and memory
+checks. The provider reports no concurrency limit here. Two workers can
+see the same allowance, so never add their percentages together.
+
+Follow the [receiver restart procedure](peers.md#run-the-worker-receiver).
+The receiver checks quota during its normal cycle. No extra timer or
+`rally collect` process is needed for Pi. To verify without opening a session,
+run `rally doctor` and preview the exact order from an enrolled peer.
+
+```sh
+rally preflight --project sample --target node-a --harness pi \
+  --provider zai-coding-cn --model glm-5.4 --effort max
+```
+
+* The worker checks the selected Pi login before and after a read-only
+  request to `https://open.bigmodel.cn/api/monitor/usage/quota/limit`.
+  The credential passes through a local pipe and goes only to that origin.
+  Rally follows no redirects and saves no credentials or raw responses.
+* Both the five-hour and weekly token windows must report capacity.
+  A separate tool-call allowance cannot authorize a coding session.
+  A zero reading still identifies the model and the blocking reset.
+* Readings expire at the first reset or after the shortest of 90 seconds,
+  `provider_ttl` and `node.ttl`. A changed login file invalidates the
+  reading. A reset always requires a new check.
+* Concurrent preflights and submissions share a refresh. A caller waits
+  up to four seconds per attempt. A slow request can finish in the
+  background. Repeated failures back off from five to sixty seconds.
+  A failed check replaces the previous allowance with a bounded reason.
+  A legacy login-only meter cannot supply missing quota.

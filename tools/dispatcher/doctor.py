@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import uuid
 
-from . import collector, currency, desktop, mesh, meter, observations, orders, placement, scope, sync
+from . import collector, currency, desktop, glm, mesh, meter, observations, orders, placement, scope, sync
 from .resources import public_quota
 from .setup_cli import ADAPTERS, version
 
@@ -114,7 +114,10 @@ def providers(report, config, node, harnesses):
                 detail = f"Fresh login, model and capacity evidence for {harness}."
             report.add(label, True, detail + quota_detail(row))
         except meter.PoolUnavailable as exc:
-            detail = provider_advice(exc.reason) or exc.reason
+            if pool == config.get("glm_pool") and exc.reason.startswith("active login "):
+                detail = f"Pi {exc.reason}. Check the receiver login, model list and quota endpoint."
+            else:
+                detail = provider_advice(exc.reason) or exc.reason
             report.add(label, False, detail + quota_detail(exc.quota), warning=exc.reason in ("pool capped", "pool exhausted"))
         except FileNotFoundError:
             hint = "Run rally collect --watch." if pool in (config.get("dedicated_pool"), config.get("login_pool")) else (
@@ -337,6 +340,16 @@ def inspect(config_path, *, live=False, project=None, repo=None):
             enabled = False
         report.add("login recovery", enabled, "Receiver fallback enabled. A running collector takes priority."
                    if enabled else "Use recover_login only with a private Linux active-login worker roster.")
+    if any(k in config for k in ("glm_pool", "glm_cache", "glm_slots")):
+        try:
+            limit, _ = glm.policy(config, config["node"]["ttl"])
+            enabled = (receives and private and platform.system() == "Linux"
+                       and config["glm_cache"] == str(glm.location(config_path))
+                       and config_path.resolve() == config_path.absolute())
+        except (AttributeError, *mesh.ERRORS):
+            enabled = False
+        report.add("GLM quota", enabled, f"Receiver checks Pi quota. Local limit {limit}, provider slots unknown."
+                   if enabled else "Check the private Linux roster, distinct Pi pool, .glm path and local limit.")
     if receives:
         try:
             worker(report, config, config.get("node"), live=live)
