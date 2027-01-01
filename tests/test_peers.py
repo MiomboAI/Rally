@@ -1,6 +1,6 @@
 """Peer roles, real TCP and SQLite with simulated tailnet identity and an inert harness."""
 from concurrent.futures import ThreadPoolExecutor
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import platform
@@ -9,7 +9,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 
 from tests.conformance_fixture import deployment, write_meter
@@ -73,7 +73,8 @@ class PeerIdentity(unittest.TestCase):
         calls = []
         together = threading.Barrier(3, timeout=3)
 
-        def lookup(*args):
+        def lookup(*args, deadline=None):
+            self.assertIsNone(deadline)
             self.assertTrue(mesh._MAC_LOOKUP.locked())
             calls.append(args)
             if args[0] == "status":
@@ -110,6 +111,62 @@ class PeerIdentity(unittest.TestCase):
             slot.acquire.assert_called_once_with(timeout=8)
             slot.release.assert_not_called()
             connect.assert_not_called()
+
+    def test_incoming_mac_burst_shares_the_queue_and_lookup_deadline(self):
+        for wait, budget in ((0, 20), (9.5, 18.5), (19, 9)):
+            with (self.subTest(wait=wait), patch.object(mesh, "sys", SimpleNamespace(platform="darwin")),
+                  patch.object(mesh, "time") as clock, patch.object(mesh, "_MAC_LOOKUP") as slot,
+                  patch.object(mesh.subprocess, "run", return_value=SimpleNamespace(
+                      stdout=json.dumps(dict(Node=dict(StableID="device"))))) as run):
+                clock.monotonic.side_effect = [100, 100 + wait]
+                accept = Mock(return_value={"version": 1})
+                server = SimpleNamespace(members={"sender": "device"}, accept_order=accept)
+                handler = SimpleNamespace(server=server, client_address=("peer", 1),
+                                          rfile=BytesIO(b'{"body":{"action":"inbox"}}\n'), wfile=BytesIO())
+                mesh.Handler.handle(handler)
+                slot.acquire.assert_called_once_with(timeout=20)
+                slot.release.assert_called_once_with()
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0], ["tailscale", "whois", "--json", "peer"])
+                self.assertEqual(run.call_args.kwargs["timeout"], budget)
+                accept.assert_called_once_with("sender", {"body": {"action": "inbox"}})
+                self.assertEqual(json.loads(handler.wfile.getvalue()), {"version": 1})
+
+    def test_receiver_checks_identity_before_reading_and_releases_the_slot_before_io(self):
+        for system, seconds in (("linux", 5), ("darwin", 20)):
+            with (self.subTest(system=system), patch.object(mesh, "sys", SimpleNamespace(platform=system)),
+                  patch.object(mesh.subprocess, "run", return_value=SimpleNamespace(
+                      stdout=json.dumps(dict(Node=dict(StableID="device"))))) as run):
+                def incoming(limit):
+                    run.assert_called_once()
+                    self.assertFalse(mesh._MAC_LOOKUP.locked())
+                    return b'{"body":{"action":"list"}}\n'
+
+                server = SimpleNamespace(members={"sender": "device"}, accept_order=Mock(return_value={}))
+                handler = SimpleNamespace(server=server, client_address=("peer", 1),
+                                          rfile=Mock(), wfile=BytesIO())
+                handler.rfile.readline.side_effect = incoming
+                mesh.Handler.handle(handler)
+                server.accept_order.assert_called_once_with("sender", {"body": {"action": "list"}})
+                self.assertEqual(run.call_args.kwargs["timeout"], seconds)
+
+    def test_incoming_mac_busy_expired_or_changed_identity_never_reads_the_order(self):
+        for acquired, wait, probes in ((False, 20, 0), (True, 28, 0), (True, 12, 1)):
+            with (self.subTest(wait=wait), patch.object(mesh, "sys", SimpleNamespace(platform="darwin")),
+                  patch.object(mesh, "time") as clock, patch.object(mesh, "_MAC_LOOKUP") as slot,
+                  patch.object(mesh.subprocess, "run", return_value=SimpleNamespace(
+                      stdout=json.dumps(dict(Node=dict(StableID="other"))))) as run):
+                clock.monotonic.side_effect = [100, 100 + wait]
+                slot.acquire.return_value = acquired
+                server = SimpleNamespace(members={"sender": "device"}, accept_order=Mock())
+                handler = SimpleNamespace(server=server, client_address=("peer", 1),
+                                          rfile=Mock(), wfile=BytesIO())
+                mesh.Handler.handle(handler)
+                self.assertTrue(json.loads(handler.wfile.getvalue())["pending"])
+                self.assertEqual(run.call_count, probes)
+                self.assertEqual(slot.release.call_count, int(acquired))
+                handler.rfile.readline.assert_not_called()
+                server.accept_order.assert_not_called()
 
     def test_cold_cli_budget_only_for_mac_identity_commands(self):
         for system, op, seconds in (("darwin", "status", 20), ("darwin", "whois", 20),
@@ -254,7 +311,7 @@ class PeerOrders(unittest.TestCase):
         self.network.addresses = {self.members[n]: n for n in self.nodes}
         self.source = "laptop-a"
         self.enterContext(patch.object(mesh, "address", side_effect=lambda name: name))
-        self.enterContext(patch.object(mesh, "identity", side_effect=lambda ip, members:
+        self.enterContext(patch.object(mesh, "identity", side_effect=lambda ip, members, **kwargs:
                                       ip if ip in self.nodes else self.source))
         connect = socket.create_connection
         self.enterContext(patch.object(socket, "create_connection", side_effect=lambda addr, *a, **kw:

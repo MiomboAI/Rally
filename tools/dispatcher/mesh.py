@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 
 from . import mailbox, packets
 
@@ -25,25 +26,36 @@ HISTORY_PAGES = 5  # per worker, per explicit history request
 LIMIT = packets.WIRE_LIMIT + 2 * mailbox.MAX_REQUEST
 ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error, OverflowError, subprocess.SubprocessError)
 _MAC_LOOKUP = threading.Lock()
+_MAC_QUEUE = 8
+_MAC_IDENTITY = 20
 
 
 @contextmanager
-def _identity_slot():
+def _identity_slot(*, incoming=False):
     """The macOS app handles CLI launches poorly in bursts. Never queue socket I/O here."""
     if sys.platform != "darwin":
         yield
         return
-    if not _MAC_LOOKUP.acquire(timeout=8):
+    # Simultaneous desks can spend the whole short queue allowance
+    # behind healthy lookups. Let a receiver borrow from the cold-start
+    # allowance without extending the combined wait or caching identity.
+    deadline = time.monotonic() + _MAC_QUEUE + _MAC_IDENTITY if incoming else None
+    if not _MAC_LOOKUP.acquire(timeout=_MAC_IDENTITY if incoming else _MAC_QUEUE):
         raise TimeoutError("local Tailscale identity check busy")
     try:
-        yield
+        yield deadline
     finally:
         _MAC_LOOKUP.release()
 
 
-def tailscale(*args):
+def tailscale(*args, deadline=None):
     # A cold app launch, especially under launchd, can exceed five seconds.
-    timeout = 20 if sys.platform == "darwin" and args and args[0] in ("status", "whois") else 5
+    mac_lookup = sys.platform == "darwin" and args and args[0] in ("status", "whois")
+    timeout = _MAC_IDENTITY if mac_lookup else 5
+    if deadline is not None:
+        timeout = min(timeout, deadline - time.monotonic())
+        if timeout <= 0:
+            raise TimeoutError("local Tailscale identity check expired")
     return json.loads(subprocess.run(["tailscale", *args], check=True, capture_output=True,
                                      text=True, timeout=timeout).stdout)
 
@@ -104,8 +116,8 @@ def address(entry):
     raise ValueError("missing private mesh IPv4 address")
 
 
-def identity(ip, members):
-    entry = tailscale("whois", "--json", ip)["Node"]
+def identity(ip, members, *, deadline=None):
+    entry = tailscale("whois", "--json", ip, deadline=deadline)["Node"]
     # Peers in the netmap can omit MachineAuthorized entirely. The local
     # daemon's IP-to-StableID mapping and the enrolled roster identify them.
     if entry.get("MachineAuthorized", True) is True and not entry.get("Expired"):
@@ -138,8 +150,8 @@ class Handler(socketserver.StreamRequestHandler):
 
     def handle(self):
         try:
-            with _identity_slot():
-                source = identity(self.client_address[0], self.server.members)
+            with _identity_slot(incoming=True) as deadline:
+                source = identity(self.client_address[0], self.server.members, deadline=deadline)
             request = read(self.rfile)
             if request.get("stream") == "terminal-v1" and self.server.accept_stream:
                 self.connection.settimeout(5)

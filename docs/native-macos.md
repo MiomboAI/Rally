@@ -8,6 +8,10 @@ the code never enrolls a login, creates an account or starts a job.
 
 Rally runs local Tailscale identity checks one at a time in each macOS
 process. Network connections to verified peers can still run in parallel.
+When several desks connect together, an incoming connection can wait up
+to 20 seconds for its turn. The fresh identity lookup gets up to 20
+seconds within a combined 28-second limit. A client's shorter timeout
+still applies. The receiver checks the caller before reading the order.
 If the local checks time out, Rally reports the affected peers as
 unreachable. Retry a preview freely. For a submitted order, recover its
 [original receipt](requests.md) before considering another submission.
