@@ -78,6 +78,8 @@ Without selectors the preview covers all eligible local entries.
 Repeat a selector to limit a batch. A changed plan stops before applying.
 Rally rechecks each entry during the batch. If a later entry fails,
 earlier changes can remain. Inspect the current state before retrying.
+Only one repair can apply at a time. Previews and quota collection
+remain available while the worker owner applies a plan.
 
 ### Cancelled Pi reviews
 

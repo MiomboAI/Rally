@@ -7,7 +7,7 @@ import subprocess
 from unittest.mock import patch
 
 from tests.test_terminal import TerminalFixture
-from tools.dispatcher import permit, repair, review_repair, scope, terminal
+from tools.dispatcher import permit, refresh, repair, review_repair, scope, terminal
 
 
 class ReviewRepair(TerminalFixture):
@@ -77,7 +77,9 @@ class ReviewRepair(TerminalFixture):
     def test_only_one_request_and_only_receiver_can_retire(self):
         self.store.db.execute("INSERT INTO output VALUES(?,?,'saved')", (self.task, self.run))
         plan = self.check()["plan"]
-        reply = self.check(apply=plan)
+        self.path.write_text("{}")
+        with refresh.locked(self.state), refresh.locked(self.state, roster=self.path.name):
+            reply = self.check(apply=plan)
         self.assertIn("awaiting worker", repair.render(reply))
         self.send.assert_called_once_with(self.handle, signal.SIGTERM)
         with self.assertRaises(OSError):
