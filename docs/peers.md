@@ -37,6 +37,48 @@ The installer leaves shell files, rosters and agent instructions alone.
   this checkout. For an older custom Rally wrapper, inspect it and move it
   to a backup before installing. The installer preserves unrelated files.
 
+### Install a sender on a managed desktop
+
+If your home folder must remain group-writable or its usual command is
+a checkout symlink, use a separate private installation. Choose a
+persistent, existing directory you own, mode `0700`, outside the shared
+tree. Use its physical absolute path. Each ancestor must be owned by you
+or the system and protected against shared writes. A system-owned
+sticky directory may contain an existing private folder.
+
+From a trusted clean checkout, use the same private path for preview,
+installation and later upgrades. Replace the example path with the
+directory provided for your account.
+
+```sh
+sender_root=/srv/private/sample
+python3 -I -B tools/install.py --sender-root "$sender_root" --dry-run
+python3 -I -B tools/install.py --sender-root "$sender_root"
+export PATH="$sender_root/bin:$PATH"
+rally --version
+```
+
+The installed command uses the private root as its home for this process
+only. It checks the installation receipt, release pins and sender roster.
+It leaves your ordinary launcher, permissions, services and logins alone.
+A checkout command alone cannot establish `sender-verified`.
+
+**Keep one outbox per sender.** This option never migrates state. On an
+existing desk, arrange a trusted local handover of the private roster and
+outbox under `$sender_root/.local/state/rally` on the same enrolled
+device before switching clients. Preserve receipts and pending work.
+Do not run competing outbox retries or submit the same order again.
+Use the original sender for existing work until the handover is complete.
+
+For a new sender, follow [Connect two machines](#connect-two-machines)
+using `--peer` for this device. Use the default private roster and
+explicit `workers`, without a local `node`. Use `--project` explicitly
+for checkouts outside the private root. Confirm the installation on the
+sender with `rally verify --target laptop-a --human`, replacing
+`laptop-a` with the enrolled sender name. For an upgrade or rollback,
+keep `--sender-root "$sender_root"` on the installer command. This mode
+only supports releases that include the managed sender checks.
+
 ### Check and switch an existing installation
 
 From a clean checkout of the reviewed revision, run the following as the
@@ -67,7 +109,8 @@ unchanged, owned pins and checks the previous installation. If another
 writer changed either value, inspect both before starting the receiver.
 An interrupted process or power loss also requires checking both pins.
 Older releases remain available. Verify service health after startup with
-`rally verify --fleet --human` on an inventory-authorized peer.
+`rally verify --workers --human` on a [verification peer](fleet-checks.md#grant-verification-only).
+Check each sender-only CLI locally.
 
 ### Switch the CLI independently
 

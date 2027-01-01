@@ -138,7 +138,10 @@ const resources = (() => {
   }
   function readings(m) {
     if (!current(m)) return "";
-    return section("Capacity",[
+    const notes = m.resource_notes || [];
+    const detail = notes.length ? section("Resource diagnostics",notes.map((line,i)=>
+      [i ? "" : "Observed",line])) : "";
+    return detail + section("Capacity",[
       ["Sessions",pair(m.occupied,m.slots)],["Reserved",m.active],...draining(m,m),["Queued",m.queued],
       ["Logical CPUs",m.cpus],["CPU busy",percent(m.cpu_pct)],["Load / limit",pair(m.load,m.max_load)],
       ["Stall time · 1 min",pressure(m)],["RAM available",pair(m.available_mib,m.total_mib,size)],

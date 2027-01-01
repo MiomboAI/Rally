@@ -47,6 +47,20 @@ async function check(browser, base) {
   await page.locator("[data-kind=skill]").click();
   assert.equal(page.url(),base+"#inventory/skills");
   await visit("tasks",".task-row");
+  for (const [state,expected] of [["waiting_for_input","rally inbox"],["result_ready","rally result"],
+                                  ["possibly_stalled","Session activity"]]) {
+    const filter = page.locator('[data-signal="'+state+'"]');
+    await filter.click();
+    assert.equal(await page.locator(".task-row").count(),1);
+    await page.locator(".task-row .name").click();
+    await page.locator("#detail[open]").waitFor();
+    assert.ok((await page.locator("#detail-content").innerText()).includes(expected));
+    await page.locator("#close").click();
+    await filter.click();
+  }
+  await page.selectOption("#state","running");
+  assert.equal(await page.locator(".task-row").count(),demo.tasks.filter(t=>t.state==="running").length);
+  await page.selectOption("#state","");
   await page.locator("[data-history=all]").click();
   await page.locator("#search").fill("no-match");
   await visit("activity",".task-row");

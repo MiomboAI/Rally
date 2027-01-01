@@ -272,11 +272,88 @@ def desks(root):
     return dict(desks=2, tasks=1, ownership_transferred=True, original_source_preserved=True)
 
 
+def sender_inbox(root):
+    """A current verified publication is visible before exit only to its sender."""
+    import base64
+    import hashlib
+    from tools.dispatcher import client, inbox, mesh, orders, peer
+    config, samples = deployment(root)
+    write_meter(config)
+    node = config["nodes"]["node-a"]
+    config.update(node=node, workers=["node-a"], members={"node-a": "local", "laptop-a": "first", "laptop-b": "other"})
+    with patch.object(peer.setup_cli, "version", return_value="local"):
+        worker = peer.Destination(config, "node-a", root, object())
+    sample = samples["node-a"]
+    sample["pools"] = {"pool-a": sample["pool"]}
+    worker.report = dict(samples={"node-a": sample})
+
+    def sender(source):
+        home = root / source
+        home.mkdir(exist_ok=True)
+        network = mesh.Mesh(config)
+        network.name = source
+        network.call = lambda _, message: worker.accept(source, message)
+        return network, home
+
+    first, other = sender("laptop-a"), sender("laptop-b")
+    order = dict(action="submit", project="sample", scope="read-only", target="node-a",
+                 harness=sample["pool"]["harness"], model="sample", task="Private review")
+    key = uuid.uuid4().hex
+    with patch.object(peer, "checkout_problem", return_value=None):
+        task = client.send(*first, key, order)["id"]
+    store = Store(worker.db)
+    with closing(store.db):
+        nodes = {"node-a": node}
+        store.plan(task, orders.destinations(store.get(task)["job"], nodes, samples))
+        attempt = store.reserve(task, nodes, samples)
+        require(attempt, "fixture reservation refused")
+        store.verified(attempt, dict(confined=True, scope="read-only"))
+        content = base64.b64encode(b"not public").decode()
+        store.output(attempt, dict(content=content, sha256=hashlib.sha256(b"not public").hexdigest()))
+        item, = inbox.inspect(*first)["items"]
+        require(item["topic"] == "review" and item["job_id"] == key and content not in str(item),
+                "review discovery lost its binding or included private content")
+        require(not inbox.inspect(*other)["items"], "second sender inherited the inbox")
+        status = client.send(*other, uuid.uuid4().hex, dict(action="status", task=task))
+        require(status["task"]["activity"]["state"] == "result_ready" and key not in str(status)
+                and content not in str(status) and store.current(attempt), "public progress altered the attempt")
+        with patch.object(first[0], "call", side_effect=OSError("fixture offline")):
+            partial = inbox.inspect(*first)
+        require(not partial["ready"] and "node-a" in partial["unavailable"], "outage mistaken for an empty inbox")
+        require(store.finish(attempt) and inbox.inspect(*first)["items"][0]["state"] == "succeeded",
+                "review lost on completion")
+    return dict(early_review=True, private_to_sender=True, partial_reported=True, attempts=1)
+
+
+def resource_signals(root):
+    """Pressure and inactivity are advisory, expire, and cannot turn into capacity."""
+    from tools.dispatcher import activity, resource_diagnostics, resources
+    now = time.time()
+    row = dict(state="busy", at=now, probe_until=now+60, load=2, max_load=4, occupied=1,
+               slots=2, cpu_pct=95, available_mib=2048, reserve_mib=512, spare_mib=1536)
+    window = resource_diagnostics.Window()
+    for offset in (-30, -15, 0):
+        observed = window.observe(dict(row, at=now+offset), now+offset)
+    signals = resource_diagnostics.describe(row, observed, now=now)
+    require(signals["sustained"] == ["cpu_busy"] and resources.host_gate(row, now=now)["state"] == "open",
+            "high CPU alone closed admission")
+    full = dict(row, occupied=2, load=5, spare_mib=0)
+    reasons = resources.host_gate(full, now=now)["reason_codes"]
+    require(set(reasons) == {"load", "memory", "session_limit"}, "missing host refusal")
+    task = dict(state="running", verification=dict(confined=True), activity=dict(version=1, signal="terminal",
+                observed_at=now, last_activity_at=now-4200, valid_until=now+60))
+    require(activity.public(task, now=now)["state"] == "possibly_stalled", "missing long silence")
+    require(activity.public(task, now=now+60)["state"] == "unknown" and task["state"] == "running"
+            and not resource_diagnostics.describe(row, observed, now=now+60), "expired evidence retained")
+    return dict(probes=signals["samples"], reasons=reasons, expiry_checked=True, admission_unchanged=True)
+
+
 SCENARIOS = {
     "conformance": audit, "intake": intake, "admission": admission, "handoff": handoff,
     "cancellation": cancellation, "hygiene": hygiene, "registrations": registrations,
     "restart": recovery, "rollback": rollback_fixture.rehearse,
     "private_plan": private_plan, "quota_windows": quota_windows, "desks": desks,
+    "sender_inbox": sender_inbox, "resource_signals": resource_signals,
 }
 
 

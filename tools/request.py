@@ -71,7 +71,7 @@ def wait_for_task(config, args, peer_wait, human):
     return code
 
 
-def main():
+def main(*, sender_only=False):
     parser = Parser(prog="rally", description=__doc__, allow_abbrev=False,
                     formatter_class=argparse.RawDescriptionHelpFormatter,
                     epilog="""Try Rally offline
@@ -86,6 +86,7 @@ Send and follow a task
   rally submit --project sample --scope read-only --task "Review the latest commit."
   rally list --human
   rally job REQUEST_ID --human
+  rally inbox --human
   rally wait TASK_ID --timeout 600 --human
 
 Omit --human for JSON output.""")
@@ -95,9 +96,10 @@ Omit --human for JSON output.""")
                         help="peer roster (default ~/.local/state/rally/config.json)")
     parser.add_argument("--wait", default=20, type=int, help="per-peer timeout in seconds (default 20)")
     sub = parser.add_subparsers(dest="action", required=True)
-    from dispatcher import fleet_check, handover, jobs, repair, upgrade
+    from dispatcher import fleet_check, handover, inbox as sender_inbox, jobs, repair, upgrade
     fleet_check.arguments(sub)
     handover.arguments(sub)
+    sender_inbox.arguments(sub)
     jobs.arguments(sub, seconds)
     repair.arguments(sub)
     upgrade.arguments(sub)
@@ -180,6 +182,7 @@ Omit --human for JSON output.""")
         command.add_argument("--order", required=True, help="originating request ID")
         command.add_argument("--target", required=True, help="confirmed worker")
         command.add_argument("--generation", type=int, required=True, help="confirmed attempt number")
+        command.add_argument("--revision", help="specific coding revision returned by the inbox")
     answer.add_argument("--question", required=True, help="current question ID")
     answer.add_argument("--digest", required=True, help="current question digest")
     incoming = answer.add_mutually_exclusive_group(required=True)
@@ -196,6 +199,8 @@ Omit --human for JSON output.""")
         return 0
     args = vars(parser.parse_args())
     config_path = args.pop("config")
+    if sender_only and config_path != mesh.ROOT / "config.json":
+        parser.error("Use the private sender roster in this installation.")
     human = args.pop("human", False)
     wait = args.pop("wait")
     if not 0 <= wait <= 120:
@@ -235,6 +240,8 @@ Omit --human for JSON output.""")
             print(json.dumps(feedback.wait(args["run"], args["after"], args["timeout"])))
             return 0
         if args["action"] in ("init", "doctor", "version"):
+            if sender_only and args["action"] == "init":
+                args["sender_only"] = True
             return setup_cli.run(config_path, **args)
         if args["action"] == "instructions":
             args.pop("action")
@@ -244,12 +251,18 @@ Omit --human for JSON output.""")
             return repair.run(config_path, human=human, **args)
         if args["action"] == "upgrade":
             args.pop("action")
-            return upgrade.run(config_path, human=human, **args)
+            return upgrade.run(config_path, human=human, sender_only=sender_only, **args)
         demo = args.get("demo", False)
         if not demo and not config_path.is_file():
             raise ValueError(f"Rally roster missing at {config_path}. Run rally init --help to set up a peer, "
                              "rally doctor for diagnostics, or rally dashboard --demo to try it offline.")
-        config = None if demo else mesh.registry(config_path)
+        if sender_only and not demo:
+            from dispatcher import sender_root
+            config = sender_root.roster(Path.home())
+            if config is None:
+                raise ValueError("The private sender roster is missing.")
+        else:
+            config = None if demo else mesh.registry(config_path)
         if args["action"] == "collect":
             from dispatcher import collector
             return collector.run(config, config_path, watch=args["watch"], measurement=args["measurement"])
@@ -276,6 +289,11 @@ Omit --human for JSON output.""")
             else:
                 body["input_digest"] = packets.stage(Path.home(), key, packet)
         network = mesh.Mesh(config, wait)
+        if args["action"] == "inbox":
+            result = sender_inbox.inspect(network, Path.home(), project=args["project"], target=args["target"],
+                                          before=args["before"], active=args["active"])
+            print(sender_inbox.render(result) if human else json.dumps(result, indent=2))
+            return int(not result["ready"])
         if args["action"] == "plan":
             from dispatcher import batch_plan
             return batch_plan.run(network, Path.home(), args["file"], human)

@@ -110,7 +110,7 @@ def _pins(home, base, install):
     return link, current
 
 
-def execute(path, checkout, *, apply=None, rollback=None, check=False):
+def execute(path, checkout, *, apply=None, rollback=None, check=False, sender_only=False):
     """Preview without network, service changes or staging. Apply only while the owner is idle."""
     if __package__.startswith("tools."):
         from .. import install, release
@@ -134,6 +134,10 @@ def execute(path, checkout, *, apply=None, rollback=None, check=False):
         link, current = _pins(home, base, install)
         previous = current.parents[1].name
         revision, files = install.source(rollback, checkout=checkout)
+        if sender_only:
+            from . import sender_root
+            if sender_root.MODULE not in files:
+                raise ValueError("This revision does not support managed senders.")
         old_files = release.manifest(previous)
         lock = base / release.INSTALL_RECORD
         before_launcher = release.publish(base, previous, old_files, False, lock=lock)
@@ -218,8 +222,8 @@ def execute(path, checkout, *, apply=None, rollback=None, check=False):
             except Exception:
                 raise ValueError("Rollback unconfirmed. Inspect both local pins before starting the receiver.") from None
             return dict(result, ready=False, rolled_back=True, error="Activation failed. Previous release verified.")
-        updated = bundled_skill.reconcile(home, node or dict(os="Linux", role="worker", launcher=str(launcher)),
-                                          previous=current.parents[1])
+        updated = [] if sender_only else bundled_skill.reconcile(
+            home, node or dict(os="Linux", role="worker", launcher=str(launcher)), previous=current.parents[1])
         return dict(result, activated=True, updated_skills=updated,
                     next="Start the receiver and run rally verify --fleet." if node else "Run rally doctor.")
 

@@ -18,6 +18,7 @@ def arguments(sub):
         scope.add_argument("--target", help="inspect just this machine")
         cmd.add_argument("--human", action="store_true", help="print a readable summary")
         if name == "verify":
+            scope.add_argument("--workers", action="store_true", help="verify only enrolled receivers")
             cmd.add_argument("--revision", help="expected full revision (defaults to this CLI)")
         elif name == "reconcile":
             cmd.add_argument("--apply", metavar="PLAN", help="apply this preview on one --target")
@@ -101,7 +102,7 @@ def _worker(reply, expected, bundled):
                 complete=evidence["complete"] is True)
 
 
-def inspect(network, home, *, target=None, revision=None):
+def inspect(network, home, *, target=None, revision=None, workers=False):
     sender = _revision(setup_cli.version())
     expected = sender if revision is None else _revision(revision)
     if not expected:
@@ -112,11 +113,13 @@ def inspect(network, home, *, target=None, revision=None):
     if sender == expected:
         bundled = verify_local.marker(Path(__file__).resolve().parents[1], Path("skills/rally"))
     rows = {}
-    names = targets(network, target)
+    names = sorted(network.workers) if workers else targets(network, target)
+    if not names:
+        raise ValueError("no workers enrolled for verification")
     for name, status, reply in gather(network, names, verify=1):
         if status == "initiator-only":
             if name == network.name:
-                cli = verify_local.cli_revision(home)
+                cli = verify_local.sender_revision(home)
                 rows[name] = dict(state="sender-verified" if sender == cli == expected else "attention", cli=cli)
             else:
                 rows[name] = dict(state="sender-unchecked")
@@ -128,7 +131,8 @@ def inspect(network, home, *, target=None, revision=None):
             except (AttributeError, *mesh.ERRORS):
                 rows[name] = dict(state="unconfirmed")
     unchecked = [n for n, row in rows.items() if row["state"] == "sender-unchecked"]
-    return dict(revision=expected, sender=sender, reference_available=bool(bundled), machines=rows,
+    scope = "workers" if workers else "target" if target else "fleet"
+    return dict(scope=scope, revision=expected, sender=sender, reference_available=bool(bundled), machines=rows,
                 unchecked=unchecked, ready=all(r["state"] in ("verified", "sender-verified") for r in rows.values()))
 
 
@@ -144,7 +148,16 @@ def _meter_labels(meters):
 
 def render(result):
     rows, details = [], []
+    if result.get("scope") == "workers":
+        details.append("Worker check only. Verify sender-only installations on their own devices.")
     for name, row in result["machines"].items():
+        if row["state"] == "sender-unchecked":
+            details.append(f"{name}  On that peer run rally verify --target {name} --human.")
+        if row["state"] == "attention" and "receiver" not in row and not row.get("cli"):
+            details.append(f"{name}  Check the installed CLI pin. On shared desktops use "
+                           "tools/install.py --sender-root with a dedicated private directory.")
+        if row["state"] == "denied-or-unsupported":
+            details.append(f"{name}  Check the receiver release and its read-only verify_hosts permission.")
         versions = [(row.get(k) or "")[:9] or "-" for k in ("cli", "receiver", "launcher")]
         meters = ", ".join(_meter_labels(row.get("meters", [])))
         rows.append((name, row["state"], *versions, row.get("probe"), meters))

@@ -13,7 +13,7 @@ import time
 import uuid
 
 from . import (client, dashboard_activity, dashboard_dispatch, dashboard_inventory, dashboard_live, dashboard_resources,
-               dashboard_serve, dashboard_terminal, mailbox, mesh, provider_wait, queue_reasons, resources, terminal)
+               dashboard_serve, dashboard_terminal, mailbox, mesh, provider_wait, queue_reasons, resource_diagnostics, resources, terminal)
 
 
 WEB = Path(__file__).with_name("web")
@@ -54,6 +54,8 @@ def fields(row, names):
 def public_task(row):
     row = queue_reasons.progress(row)
     task = fields(row, TASK_FIELDS)
+    if row.get("activity") and row.get("state") in queue_reasons.TASK_STATES:
+        task["activity"] = row["activity"]
     if handoff := fields(row.get("handoff"), ("sender", "recipient", "state", "expires_at", "resolved_at")):
         task["handoff"] = handoff
     if task.get("state") in queue_reasons.TASK_STATES:
@@ -80,6 +82,9 @@ def public_task(row):
 def public_machine(row):
     machine = fields(row, MACHINE_FIELDS)
     machine["host_gate"] = resources.host_gate(row)
+    if diagnostics := resource_diagnostics.describe(row, row.get("diagnostics")):
+        machine["diagnostics"] = diagnostics
+        machine["resource_notes"] = resource_diagnostics.explain(row, diagnostics)
     machine.update(resources.public_drains(row, "active"))
     machine.update(dashboard_resources.numbers(row, dashboard_resources.METRICS))
     if isinstance(row.get("last_known"), dict):

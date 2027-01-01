@@ -93,9 +93,14 @@ def switch(link, previous, target):
         os.replace(staged, link)
 
 
-def install(*, dry_run=False, upgrade=False, rollback=None):
+def install(*, dry_run=False, upgrade=False, rollback=None, sender_root=None):
     revision, files = source(rollback)
-    home = Path.home()
+    home = Path.home() if sender_root is None else sender_root
+    if sender_root is not None:
+        from dispatcher import sender_root as managed
+        if managed.MODULE not in files:
+            raise ValueError("This revision does not support managed senders.")
+        command = managed.check(home, directory)
     physical = home.resolve(strict=True)
     if home != physical:
         raise ValueError(f"Rally needs a physical home path. Check {physical} and set "
@@ -107,7 +112,7 @@ def install(*, dry_run=False, upgrade=False, rollback=None):
     target = releases / revision / "tools/rally"
     for path in (home, home / ".local", base.parent, base, releases, link.parent):
         directory(path)
-    use_alias = directory(alias.parent, optional_bin=True)
+    use_alias = directory(alias.parent, optional_bin=sender_root is None)
     current = existing(link, releases)
     previous_alias = existing(alias, releases, alias_for=link) if use_alias else None
     # Earlier installers linked ~/.local/bin/rally straight to a release.
@@ -123,6 +128,10 @@ def install(*, dry_run=False, upgrade=False, rollback=None):
         result["notice"] = f"Left group-writable {alias.parent} unchanged. Use the private command path."
     if not use_alias or shutil.which("rally") not in (str(alias), str(link)):
         result["path_hint"] = 'Run export PATH="$HOME/.local/share/rally-tools/bin:$PATH" in your shell.'
+    if sender_root is not None:
+        result.update(command=str(command), role="initiator-only", roster=str(home / managed.ROSTER),
+                      notice="This private root has its own roster and outbox. No existing orders are migrated.",
+                      path_hint=f'Run export PATH={shlex.quote(str(command.parent))}:"$PATH" in your shell.')
     record = base / release.INSTALL_RECORD
     if os.path.lexists(record):
         release.verify_record(record)
@@ -149,7 +158,9 @@ def install(*, dry_run=False, upgrade=False, rollback=None):
         if use_alias:
             alias.parent.mkdir(mode=0o700, exist_ok=True)
             switch(alias, previous_alias, link)
-        if old and old != target and platform.system() == "Linux":
+        if sender_root is not None:
+            managed.publish(home)
+        elif old and old != target and platform.system() == "Linux":
             from dispatcher import bundled_skill
             node = dict(role="worker", os="Linux", launcher=result["launcher"])
             result["updated_skills"] = bundled_skill.reconcile(home, node, previous=old.parents[1])
@@ -162,6 +173,8 @@ def install(*, dry_run=False, upgrade=False, rollback=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="verify the checkout and show planned paths without writing")
+    parser.add_argument("--sender-root", type=Path, metavar="DIR",
+                        help="use a dedicated private 0700 directory for a sender CLI, roster and outbox")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--upgrade", action="store_true", help="switch the CLI and managed Linux skill, keeping previous releases")
     action.add_argument("--rollback", metavar="COMMIT", help="restore the CLI and managed Linux skill by full commit ID")

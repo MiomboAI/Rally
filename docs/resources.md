@@ -233,6 +233,23 @@ higher reading blocks new starts. Check `occupied` against `slots` and
 the task's budget against `spare_mib`. A limit on one machine leaves
 the others unchanged.
 
+Run `rally load --human` to see the actual reading beside each limit.
+The **Host gate** describes the current decision. **Resource diagnostics**
+adds the measurements behind it and any advisory signals. For example,
+high load can block a start even when the worker has free RAM and session
+slots. Use `rally preflight` to check a specific order and provider.
+
+In JSON, `diagnostics.current` contains the current host refusal codes
+and any elevated CPU or stall signals. `diagnostics.sustained` lists
+signals present over three independent readings at least 15 seconds
+apart within two minutes. The worker keeps this small window in memory.
+A new dashboard tab or CLI poll adds no observations. A clear reading
+breaks the streak. Missing evidence, a policy change or a receiver
+restart resets the window.
+
+The advisory thresholds are 90% CPU busy and 10% stall time for CPU,
+memory or I/O. They never add a gate or relax an existing limit.
+
 The worker also reports available telemetry for placement and diagnosis.
 
 * `cpu_pct` is CPU busy time over a sampling interval. `total_mib`,

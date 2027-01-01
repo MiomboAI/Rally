@@ -28,6 +28,8 @@ const paths = {
   copy:"M8 8h12v13H8zM4 16H3V3h12v1",
   folder:"M3 5h7l2 3h9v11H3z",
   pulse:"M1 12h6l3-9 4 18 3-9h6",
+  question:"M4 4h16v12H9l-5 4zM10 8a2 2 0 1 1 3 1.7q-1 .4-1 1.3m0 2v.1",
+  result:"M3 13v7h18v-7M6 7l5 5 8-9",
 };
 const $ = id => document.getElementById(id);
 const icon = key => `<svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="${paths[key]}"/></svg>`;
@@ -80,14 +82,51 @@ function waitReason(t) {
   const first = Array.isArray(target) ? target[0] : !workerOf(t) && Object.values(reasons).flat()[0];
   return first || t.blocker;
 }
-const guidance = t => t.guidance?.version===1 ? t.guidance : null;
+const activities = {
+  waiting_for_input:["Waiting for input","question"], result_ready:["Result ready","result"],
+  possibly_stalled:["Possibly stalled","clock"], idle:["Idle","pause"], working:["Recent activity","pulse"]
+};
+function signal(t) {
+  const a = t.activity;
+  if (t.stale_at || t.draining && t.state!=="succeeded" || a?.version!==1 || !Object.hasOwn(activities,a.state)) return "";
+  if (a.valid_until && a.valid_until<=Date.now()/1000) return "";
+  return a.state;
+}
+function guidance(t) {
+  const hint = t.guidance;
+  if (hint?.version!==1) return null;
+  if (["inspect_session","read_question","read_result"].includes(hint.action) && !signal(t)) return null;
+  return hint;
+}
+function sessionFilters(rows) {
+  const values = rows.map(signal);
+  const items = Object.entries(activities).map(([state,[label,key]]) => {
+    const n = values.filter(value=>value===state).length;
+    if (!n && filters.state!==state) return "";
+    return `<button class="activity-filter ${state}" data-signal="${state}" aria-pressed="${state===filters.state}">
+      ${icon(key)}${label}<b>${n}</b></button>`;
+  });
+  return items.join("");
+}
+const running = t => t.state==="running" && !t.draining && !["starting","verification pending"].includes(t.phase);
+function signalNote(t) {
+  const state = signal(t);
+  if (state==="result_ready" && t.state==="succeeded") return "Result ready";
+  if (state==="waiting_for_input" || state==="result_ready") return t.source;
+  if (state==="working") return t.activity.signal==="cpu" ? "CPU active" : "Terminal active";
+  if (state!=="idle" && state!=="possibly_stalled") return "";
+  const min = Math.floor(t.activity.quiet_seconds / 60);
+  return (min>=60 ? Math.floor(min/60)+"h "+min%60 : min)+"m quiet";
+}
 const needsHelp = t => !t.stale_at && (guidance(t) ? ["needs_action","failed"].includes(t.guidance.state) :
   Boolean(waitReason(t)) || t.state==="held" || t.state==="failed");
 const phase = t => t.draining ? "draining" :
   t.phase==="verification pending" && guidance(t)?.state==="checking" ? "checking" :
   (t.state==="queued" || t.state==="held") && guidance(t) ? t.guidance.state :
+  running(t) && signal(t) && signal(t)!=="working" ? signal(t) :
   needsHelp(t) && isActive(t) ? "blocked" : t.phase || t.state;
-const titleCase = s => s==="needs_action" ? "Needs action" : s ? s.charAt(0).toUpperCase()+s.slice(1) : "Unknown";
+const titleCase = s => Object.hasOwn(activities,s) ? activities[s][0] :
+  s==="needs_action" ? "Needs action" : s ? s.charAt(0).toUpperCase()+s.slice(1) : "Unknown";
 const pill = state => `<span class="pill ${esc(state)}">${dot}${esc(titleCase(state))}</span>`;
 function observation(state,row) {
   if (!row.stale_at) return pill(state);
@@ -146,7 +185,7 @@ function stats(workers,tasks) {
       pending ? pending+" refreshing" : "Current connections") +
     metric("Occupied slots",known.length ? total(sum("occupied"),sum("slots")) : "—","chip","machines",
       known.length ? free+" free on unblocked workers" : "No current readings") +
-    metric("Running tasks",count(t=>phase(t)==="running"),"pulse","running",coverage) +
+    metric("Running tasks",count(running),"pulse","running",coverage) +
     metric("Needs attention",count(needsHelp),"clock","attention",coverage);
 }
 function panel(title,link,body) {
@@ -175,13 +214,13 @@ function workflows(tasks,short) {
     const n = unique(items.map(workerOf)).length;
     const current = items.filter(t=>!t.stale_at);
     const blocked = current.filter(needsHelp).length;
-    const running = current.filter(t=>phase(t)==="running").length;
-    const status = blocked ? blocked+(blocked===1?" needs":" need")+" attention" : running ? running+" running" : "Pending";
+    const count = current.filter(running).length;
+    const status = blocked ? blocked+(blocked===1?" needs":" need")+" attention" : count ? count+" running" : "Pending";
     return `<button class="flow-item" data-flow="${esc(id)}">
       ${badge(["branch","layers","code"][i%3],["","violet","green"][i%3])}
       <span class="ellipsis"><span class="name">${trim(id)}</span><span class="sub ellipsis">${esc(agents)} · ${n} worker${n===1?"":"s"}</span></span>
       <span class="flow-count">${items.length} task${items.length===1?"":"s"}
-        <span class="sub ${blocked?"amber":running?"green":""}">${current.length===items.length ? status : (items.length-current.length)+" refreshing"}</span>
+        <span class="sub ${blocked?"amber":count?"green":""}">${current.length===items.length ? status : (items.length-current.length)+" refreshing"}</span>
       </span>${icon("right")}</button>`;
   }).join("");
   return panel("Active workflows",short?"workflows":null,flows || empty("No active tasks have a workflow label.","flow"));
@@ -189,7 +228,8 @@ function workflows(tasks,short) {
 
 function options() {
   const sets = {
-    state:["running","starting","queued","waiting","checking","attention","succeeded","failed","cancelled","draining"],
+    state:["running",...Object.keys(activities),"starting","queued","waiting","checking","attention",
+           "succeeded","failed","cancelled","draining"],
     worker:Object.keys(fleet.machines).filter(name=>role(fleet.machines[name])==="Worker"),
     workflow:unique(tasks.map(t=>t.workflow)),
     agent:unique(tasks.map(t=>t.orchestrator)),
@@ -214,20 +254,32 @@ function options() {
   const count = Object.values(filters).filter(Boolean).length;
   $("filters").innerHTML = icon("filter")+"Filters"+(count ? " ("+count+")":"");
 }
-function matches(t) {
+function matchesScope(t) {
   const query = [t.id,t.kind,t.project,t.harness,t.harness_label,t.model,t.source,t.workflow,t.orchestrator,
-    t.owner,t.work_id,t.handoff?.recipient,t.handoff?.state,
+    t.owner,t.work_id,t.handoff?.recipient,t.handoff?.state,signal(t) && titleCase(signal(t)),signalNote(t),
     t.group,t.parent_task,workerOf(t),t.state,titleCase(phase(t)),waitReason(t),t.fallback,guidance(t)?.next].join(" ").toLowerCase();
   return (!filters.worker || workerOf(t)===filters.worker) &&
     (!filters.workflow || t.workflow===filters.workflow) &&
     (!filters.agent || t.orchestrator===filters.agent) &&
     (!filters["parent-filter"] || t.parent_task===filters["parent-filter"]) &&
-    (!filters.state || (filters.state==="attention" ? needsHelp(t) :
-      filters.state==="queued" ? t.state==="queued" : phase(t)===filters.state)) &&
     (!search || query.includes(search.toLowerCase()));
 }
+function matchesState(t) {
+  const state = filters.state;
+  if (!state) return true;
+  if (state==="attention") return needsHelp(t);
+  if (state==="running") return running(t);
+  if (state==="queued") return t.state==="queued";
+  return Object.hasOwn(activities,state) ? signal(t)===state : phase(t)===state;
+}
 function table() {
-  const rows = tasks.filter(matches);
+  const bar = $("signals");
+  const focused = document.activeElement?.dataset?.signal;
+  const scoped = tasks.filter(matchesScope);
+  bar.innerHTML = sessionFilters(scoped);
+  bar.hidden = !bar.childElementCount;
+  if (focused) Array.from(bar.children).find(el=>el.dataset.signal===focused)?.focus({preventScroll:true});
+  const rows = scoped.filter(matchesState);
   const id = search.trim().toLowerCase();
   $("lookup").hidden = !/^[0-9a-f]{32}$/.test(id);
   $("lookup").onclick = () => inspect(id);
@@ -239,6 +291,7 @@ function table() {
       <div class="ellipsis"><button class="name ellipsis">${esc(t.project)} · ${esc(titleCase(t.kind))}</button>
       <span class="sub ellipsis"><span class="mono">${esc(t.id.slice(0,8))}</span><span class="mobile-harness"> · ${esc(harness(t))}</span></span></div></div></td>
     <td>${observation(phase(t),t)}
+      ${signalNote(t) ? `<span class="sub ellipsis">${esc(signalNote(t))}</span>` : ""}
       ${isActive(t) && waitReason(t) ? `<span class="wait-reason">${esc(waitReason(t))}</span>`:""}
     </td><td>${trim(workerOf(t))}</td>
     <td class="compact">${trim(t.workflow)}<span class="sub ellipsis">${esc(t.orchestrator||t.source)}</span></td>
@@ -267,15 +320,34 @@ function issue(row) {
   const reason = waitReason(row);
   const hint = !row.stale_at && guidance(row);
   if (hint && hint.actor!=="none") {
-    const sender = row.owner && row.owner!==row.source ? "Desk owner" : "Sender";
+    const sender = ["read_result","read_question"].includes(hint.action) ? "Original sender" :
+      row.owner && row.owner!==row.source ? "Desk owner" : "Sender";
     const owner = {sender,worker_owner:"Worker owner",rally:"Rally"}[hint.actor];
     const reset = row.provider_wait?.reset_at;
+    if (["read_result","read_question"].includes(hint.action)) {
+      const command = row.activity.signal==="review" && /^[a-f0-9]{32}$/.test(row.id) ? "rally result "+row.id : "rally inbox";
+      const what = {review:"Read the review",changes:"Inspect the changes",question:"Read and answer the question"};
+      return `<div class="notice exchange ${signal(row)}"><strong>${esc(what[row.activity.signal])}</strong>
+        <p>Use the original sender, <b>${esc(row.source)}</b>. Only that sender can open the private content.</p>
+        <div class="inline"><code>${command}</code><button class="icon-btn" data-copy="${command}"
+          aria-label="Copy command">${icon("copy")}</button></div></div>`;
+    }
     return `<div class="notice reason"><strong>${esc(owner)}</strong> · ${esc(hint.next)}
       ${reason ? `<p>${esc(reason)}</p>` : ""}
       ${reset && row.provider_wait.valid_until>Date.now()/1000 ? `<p>Reported reset · ${esc(stamp(reset))}. Rally will check again.</p>` : ""}</div>`;
   }
   return reason || row.fallback ? `<div class="notice reason">${esc(reason || row.fallback)}
     ${reason && row.fallback ? `<p>${esc(row.fallback)}</p>`:""}</div>`:"";
+}
+function sessionDetails(t) {
+  if (t.stale_at || !running(t)) return "";
+  const a = t.activity;
+  if (!signal(t)) return a ? '<p class="note">No recent activity reading for this attempt.</p>' : "";
+  if (!a.last_activity_at) return "";
+  return section("Session activity",[
+    ["Last signal",a.signal==="cpu" ? "Workload CPU" : "Terminal update"],
+    ["Last active",stamp(a.last_activity_at)],["Observed",stamp(a.observed_at)]
+  ]) + '<p class="note">Rally marks a session idle after five quiet minutes and flags it for a check after an hour. Quiet sessions keep their slots.</p>';
 }
 function taskDetails(t) {
   if (!t) return empty(selection?.note || "Looking up task…");
@@ -298,6 +370,7 @@ function taskDetails(t) {
     ${canOpen ? `<button class="control" id="open-terminal" aria-label="Open terminal">${icon("terminal")}Open ${esc(harness(t))} terminal</button>` : ""}
     ${unavailable ? `<p class="note">${esc(unavailable)}</p>` : ""}
     ${issue(t)}
+    ${sessionDetails(t)}
     ${rejected.length ? section("Other placement blockers",rejected) : ""}
     ${section("Placement",[["State",t.state],["Worker",workerOf(t)],["Automatic placement",bool(t.automatic)],
       ["Moved from",t.moved_from],["Corrections",t.revisions||null],["Sent from",t.source],["Desk owner",t.owner||t.source],
@@ -618,7 +691,7 @@ document.addEventListener("click",async event => {
     if (task && interactive(task)) taskTerminal.open(task,fleet.demo);
     return;
   }
-  const el = event.target.closest("[data-action],[data-history],[data-machine],[data-task],[data-flow],[data-worker],[data-copy],[data-parent],[data-children]");
+  const el = event.target.closest("[data-action],[data-signal],[data-history],[data-machine],[data-task],[data-flow],[data-worker],[data-copy],[data-parent],[data-children]");
   if (!el || !fleet) return;
   const d = el.dataset;
   if (d.task) details("task",d.task);
@@ -632,6 +705,12 @@ document.addEventListener("click",async event => {
       await navigator.clipboard.writeText(d.copy);
       el.innerHTML = icon("tasks"); el.title = "Copied";
     } catch {el.title="Select the task ID to copy it";}
+  }
+  if (d.signal) {
+    filters.state = filters.state===d.signal ? "" : d.signal;
+    page = 0;
+    options();
+    table();
   }
   if (d.history) changeHistory(d.history==="all");
   if (d.action==="machines") navigate("machines");

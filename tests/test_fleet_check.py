@@ -143,6 +143,30 @@ class FleetCheckTests(unittest.TestCase):
         self.cli.chmod(0o777)
         self.assertIsNone(verify_local.cli_revision(self.home))
 
+    def test_sender_verification_requires_protected_pins_even_on_the_expected_revision(self):
+        self.assertEqual(verify_local.sender_revision(self.home), self.revision)
+        self.home.chmod(0o770)
+        denied = fleet_check.inspect(self.net, self.home, target="sender")
+        self.assertFalse(denied["ready"])
+        self.assertIn("--sender-root", fleet_check.render(denied))
+        self.home.chmod(0o700)
+        self.cli.unlink()
+        checkout = self.home / "checkout"
+        checkout.symlink_to(self.source.parents[1] / "rally")
+        self.cli.symlink_to(checkout)
+        self.assertIsNone(verify_local.sender_revision(self.home))
+        self.cli.unlink()
+        base = self.home / ".local/share/rally-tools"
+        private = base / "bin/rally"
+        private.parent.mkdir(mode=0o700)
+        private.symlink_to(self.source.parents[1] / "rally")
+        self.cli.symlink_to(private)
+        self.assertIsNone(verify_local.sender_revision(self.home))
+        (base / "installation.json").write_text(json.dumps(dict(product="rally", format=1)))
+        self.assertEqual(verify_local.sender_revision(self.home), self.revision)
+        private.parent.chmod(0o775)
+        self.assertIsNone(verify_local.sender_revision(self.home))
+
     def test_cli_probe_and_content_independent_of_receiver(self):
         self.cli.unlink()
         self.sample["error"] = "private-label"
@@ -164,6 +188,50 @@ class FleetCheckTests(unittest.TestCase):
         self.assertFalse(row["declarations"][0]["matches"])
         self.link.unlink()
         self.assertEqual(self.verify()["links"][0]["content"], "missing")
+
+    def test_verification_only_never_authorizes_inventory_or_writes(self):
+        self.peer.config.update(inventory_hosts=[], verify_hosts=["sender"])
+        self.assertEqual(self.verify()["state"], "verified")
+        for operation in (dict(action="inventory"), dict(action="inventory", pressure=1),
+                          dict(action="inventory", reconcile=1), dict(action="inventory", verify=True),
+                          dict(action="inventory", verify=1.0), dict(action="inventory", verify=1, admin=True),
+                          dict(action="inventory-change", selection={}),
+                          dict(action="inventory-change", verify=1)):
+            with self.subTest(operation=operation):
+                response = inventory_service.respond(self.peer, "sender", "k", operation, "")
+                self.assertEqual(set(response), {"inventory_error", "destination", "request"})
+        for source, project in (("sender", "limited"), ("other", "")):
+            response = inventory_service.respond(self.peer, source, "k", dict(action="inventory", verify=1), project)
+            self.assertIn("inventory_error", response)
+        self.assertFalse(self.peer.wake.is_set())
+        self.assertFalse((self.state / "inventory.sqlite").exists())
+        self.peer.config["verify_hosts"] = "sender"
+        self.assertEqual(self.verify()["state"], "denied-or-unsupported")
+
+    def test_worker_scope_is_explicit_and_never_attests_to_a_sender(self):
+        self.net.name = "worker"
+        self.peer.config.update(inventory_hosts=[], verify_hosts=["worker"])
+        result = fleet_check.inspect(self.net, self.home, workers=True)
+        self.assertEqual(list(result["machines"]), ["worker"])
+        self.assertTrue(result["ready"])
+        self.assertEqual(result["scope"], "workers")
+        self.assertIn("Worker check only", fleet_check.render(result))
+        full = fleet_check.inspect(self.net, self.home)
+        self.assertFalse(full["ready"])
+        self.assertEqual(full["unchecked"], ["sender"])
+        self.assertIn("verify --target sender", fleet_check.render(full))
+        self.peer.config["verify_hosts"] = []
+        self.assertFalse(fleet_check.inspect(self.net, self.home, workers=True)["ready"])
+        self.net.workers = set()
+        with self.assertRaisesRegex(ValueError, "no workers"):
+            fleet_check.inspect(self.net, self.home, workers=True)
+
+    def test_verify_roster_validation(self):
+        from tools.dispatcher import mesh
+        for readers in ("sender", ["unknown"], ["sender", "sender"], [None], 1):
+            with self.assertRaisesRegex(ValueError, "verify_hosts"):
+                mesh.validate_registry(dict(members=self.net.members, verify_hosts=readers))
+        mesh.validate_registry(dict(members=self.net.members, verify_hosts=["sender"]))
 
     def test_unauthorized_unknown_and_unreachable_are_distinct(self):
         self.peer.config["inventory_hosts"] = []

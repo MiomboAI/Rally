@@ -29,6 +29,8 @@ scenarios running so one defect cannot hide the remaining checks.
 | Private plan | Two separate coding orders, replay with the original keys and a dependent review blocked after cancellation |
 | Quota windows | Separate weekly and limiting percentages, expired observations hidden and ambiguous weeks omitted |
 | Desks | Two peers get the same task, ownership passes on acceptance and the first sender loses cancellation rights |
+| Sender inbox | Private review discoverable during execution and after exit, with no content in shared views and explicit coverage gaps |
+| Resource signals | Three independent CPU readings, separate load, memory and session limits, and expiry of quiet-session warnings |
 
 ## What the rollback exercise verifies
 

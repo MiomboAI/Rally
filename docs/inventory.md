@@ -55,6 +55,11 @@ contact the receiver directly. Browser access adds these restrictions.
 | `rally dashboard` | The private HTTPS dashboard’s owning user can view inventory and apply offered actions. Use an untagged host with an identifiable user owner. |
 | `rally dashboard --demo` | Simulated inventory and history. No worker connections. |
 
+If a peer only needs to check a release, use
+[`verify_hosts`](fleet-checks.md#grant-verification-only). That list
+does not authorize inventory reads or changes. Direct dispatch requires
+neither of these permissions.
+
 ## Interpret the observations
 
 Discovery reads recent worker probes, a bounded set of executable names,

@@ -3,7 +3,7 @@ import math
 import time
 import uuid
 
-from . import queue_reasons, resources
+from . import queue_reasons, resource_diagnostics, resources
 
 
 def _recent(row):
@@ -50,7 +50,13 @@ def sample(history):
                    at=now-2, current={"codex": "0.180.0"}, latest={"codex": "0.180.0"},
                    pools=[provider])
         row["resource_history"] = _recent(row)
-        row["host_gate"] = resources.host_gate(dict(row, probe_until=now+60), now=now)
+        row["probe_until"] = now + 60
+        row["host_gate"] = resources.host_gate(row, now=now)
+        window = resource_diagnostics.Window()
+        for observation in row["resource_history"][-3:]:
+            trend = window.observe(row | observation, now)
+        row["diagnostics"] = resource_diagnostics.describe(row, trend, now=now)
+        row["resource_notes"] = resource_diagnostics.explain(row, row["diagnostics"])
         machines[name] = row
     machines["my-macbook"] = dict(machine="my-macbook", state="initiator-only", role="initiator-only")
     tasks = []
@@ -75,7 +81,7 @@ def sample(history):
         if not history and state in ("succeeded", "failed"):
             continue
         workflow, agent, project, source = flows[flow]
-        started = now - (147 + 104 * i)
+        started = now - (4520 if i == 3 else 147 + 104 * i)
         settings = dict(harness="codex", model="gpt-6.3", effort="ultra", fast=True, persistent=True)
         scope = "read-only" if kind in ("review", "audit", "plan") else "worktree"
         row = dict(id=identity(i), project=project, mib=8192, kind=kind, target=worker, created=started-4,
@@ -106,9 +112,18 @@ def sample(history):
                            fallback="Checking for fresh quota on the next worker cycle.")
         else:
             row.update(started=started, machine=worker, generation=1,
-                       verification=dict(confined=True, resumable=True, version="0.180.0", settings=settings))
+                       verification=dict(confined=True, resumable=True, version="0.180.0", settings=settings,
+                                         scope=scope, execution="supervised process"))
             if state == "running":
                 machines[worker]["active"] += 1
+                if i == 0:
+                    row.update(activity=dict(version=1, signal="review"))
+                elif i == 1:
+                    row.update(capture_changes=True, activity=dict(version=1, signal="question"))
+                else:
+                    quiet = {3: 4120, 5: 480}.get(i, 5 + i)
+                    row.update(activity=dict(version=1, signal="cpu" if i == 4 else "terminal",
+                                             observed_at=now - 2, last_activity_at=now - 2 - quiet, valid_until=now + 88))
             else:
                 row.update(finished=started+48)
                 if state == "failed":

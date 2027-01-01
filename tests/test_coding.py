@@ -9,7 +9,7 @@ from unittest.mock import patch
 import uuid
 
 from tests import test_queue_workspace
-from tools.dispatcher import change_set, client, coding, jobs, mesh, orders, preflight, scope, worktree_git, workspace
+from tools.dispatcher import change_set, client, coding, dashboard, inbox, jobs, mesh, orders, preflight, scope, worktree_git, workspace
 
 
 class CodingTests(unittest.TestCase):
@@ -74,6 +74,12 @@ class CodingTests(unittest.TestCase):
     def freeze(self, ended=True):
         coding.collect(self.store, self.job, self.attempt, self.nodes["node-a"], ended=ended)
 
+    def items(self):
+        self.network.name = "node-b"
+        page = inbox.inspect(self.network, self.sender)
+        self.assertTrue(page["ready"], page)
+        return page["items"]
+
     def test_completed_and_private(self):
         self.start()
         head = self.commit()
@@ -118,6 +124,10 @@ class CodingTests(unittest.TestCase):
         marker.write_text(json.dumps(dict(report, head=head)))
         self.freeze(False)
         self.assertEqual(self.fetch()["changes"]["summary"], report["summary"])
+        items = self.items()
+        self.assertEqual(items[0]["topic"], "changes")
+        for secret in (head, report["summary"], self.attempt["run"], "binary.dat"):
+            self.assertNotIn(secret, str(items))
         body = dict(action="changes", task=self.task, generation=1)
         for source, context in [("node-a", ""), ("node-b", "other")]:
             self.assertIn("error", coding.respond(self.store, "node-a", source, context, body))
@@ -134,12 +144,23 @@ class CodingTests(unittest.TestCase):
         (self.folder / "question.json").write_text(json.dumps(q))
         question = self.fetch()["question"]
         self.assertEqual(question["digest"], change_set.digest(q))
+        public = dashboard.public_task(self.request("status", task=self.task)["task"])
+        self.assertEqual(public["activity"]["state"], "waiting_for_input")
+        self.assertEqual(public["guidance"]["action"], "read_question")
+        items = self.items()
+        self.assertEqual(items[0]["topic"], "question")
+        self.assertIn("rally changes " + self.task, inbox.command(items[0]))
+        self.assertNotIn(self.key, str(public))
+        for secret in (q["id"], q["question"], question["digest"], self.attempt["run"]):
+            self.assertNotIn(secret, str([items, public]))
         args = dict(action="answer", digest=question["digest"], question=q["id"], answer="Yes, please.")
         for bad in [dict(digest="0"*64), dict(question="a"*32), dict(generation=2), dict(answer=" ")]:
             with self.assertRaises(ValueError):
                 self.fetch(**(args | bad))
         self.assertEqual(self.fetch(**args)["answered"], q["id"])
         self.assertIsNone(self.fetch()["question"])
+        self.assertEqual(self.items(), [])
+        self.assertNotIn(args["answer"], str(self.request("list")))
         self.assertEqual(self.fetch(**args)["answered"], q["id"])
         with self.assertRaises(ValueError):
             self.fetch(**dict(args, answer="changed"))
@@ -149,6 +170,16 @@ class CodingTests(unittest.TestCase):
         self.network.members["node-a"] = "replacement"
         with self.assertRaisesRegex(ValueError, "accepted order"):
             self.fetch(**args)
+
+    def test_invalid_signal_cannot_interrupt_a_listing(self):
+        self.start()
+        (self.folder / "question.json").write_text("[" * 2000)
+        self.assertEqual(self.items(), [])
+        self.assertEqual(self.request("status", task=self.task)["task"]["activity"]["state"], "unknown")
+        with self.store.write():
+            self.store.db.execute("INSERT INTO coding_result(run,value) VALUES(?,?)",
+                                  (self.attempt["run"], "invalid"))
+        self.assertEqual(self.items(), [])
 
     def test_reject_link_metadata_and_oversized_blobs(self):
         self.start()

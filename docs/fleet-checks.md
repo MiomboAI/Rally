@@ -1,11 +1,11 @@
 # Check a release across machines
 
-Run these checks outside a project sandbox on a trusted peer already
-listed in each worker's [inventory hosts](inventory.md#enable-a-dashboard-host).
-The dashboard can stay closed. Workers still accept direct orders if
-inventory is unavailable.
+Run outside a project sandbox. Any enrolled peer can verify releases
+when the workers grant it read access. The dashboard can stay closed.
+Direct orders remain independent of these checks.
 
 ```sh
+rally verify --workers --human
 rally verify --fleet --human
 rally verify --target node-a --revision "$release" --human
 rally reconcile --fleet --human
@@ -15,8 +15,36 @@ rally pressure --target node-a --human
 Use the full Git commit ID for `release`. Without `--revision` the check
 uses the calling CLI's revision. Run from that release to compare the
 bundled skill against an independent copy. Omit `--human` for JSON.
-Keep reports private. The commands use the existing inventory permission
-and never require a new port, a public service or a test session.
+Keep reports private. The commands use the existing receiver connection
+and never require a public service or a test session.
+
+### Grant verification only
+
+A worker owner can add a peer to `verify_hosts` in that worker’s
+private roster. For example, to let `laptop-a` verify this worker, add
+the following top-level field alongside `members` and `workers`.
+
+```json
+{
+  "verify_hosts": ["laptop-a"]
+}
+```
+
+Apply a reviewed roster change when it is safe to restart the receiver.
+The default is no additional readers. This grants just the release,
+registration and meter health check. It grants no terminal, inventory
+listing, pressure history, reconciliation or write access.
+[Inventory hosts](inventory.md#enable-a-dashboard-host) retain their
+existing capabilities, including verification. Use an inventory host
+for `reconcile` and `pressure`.
+
+`--workers` checks exactly the receivers in the roster. A worker
+that is offline, denies the check or cannot supply evidence keeps the
+check from passing. `--fleet` also requires every sender-only peer to
+be verified. Remote senders have no listener, so a check from another
+peer reports them as unchecked. Verify each sender locally with
+`rally verify --target NAME --human`. Never count worker coverage as
+proof of a sender install.
 
 ## Read the result
 

@@ -165,7 +165,7 @@ class Activity:
                     row["stale_at"] = last.received
                     data["machines"][name] = row
                 else:
-                    data["tasks"].extend(dict(public_task(task), stale_at=last.received)
+                    data["tasks"].extend(dict(public_task(dict(task, stale_at=last.received)), stale_at=last.received)
                                          for task in last.row["tasks"])
         data["failed"] = sorted(failed)
         data["tasks"].sort(key=lambda t: (t["created"], t["id"]), reverse=True)

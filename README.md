@@ -19,7 +19,7 @@
 
 <p align="center">
   <a href="https://github.com/MiomboAI/Rally/actions/workflows/conformance-tools.yml"><img src="https://img.shields.io/github/actions/workflow/status/MiomboAI/Rally/conformance-tools.yml?branch=main&amp;label=tests%20%2B%20evals&amp;style=flat-square&amp;labelColor=193536" height="19" alt="Tests and evaluations on main"></a>
-  <a href="docs/evaluations.md"><img src="https://img.shields.io/badge/scenarios-12-0D1B37?style=flat-square&amp;labelColor=193536" height="19" alt="Offline evaluations, 12 scenarios"></a>
+  <a href="docs/evaluations.md"><img src="https://img.shields.io/badge/scenarios-14-0D1B37?style=flat-square&amp;labelColor=193536" height="19" alt="Offline evaluations, 14 scenarios"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0D1B37?style=flat-square&amp;labelColor=193536" height="19" alt="MIT license"></a>
 </p>
 
@@ -79,7 +79,9 @@ update or remove anything. **Changes** shows each worker’s result.
 
 The [dashboard](docs/dashboard.md) refreshes automatically as workers
 report in. See which agents are running, where they landed and which
-tasks need you. Open **Workflows** to trace one job across machines.
+tasks need you. Filter for **Waiting for input** to find a question or
+**Result ready** to collect work while the terminal stays open. Open
+**Workflows** to trace one job across machines.
 
 <a href="https://miombo.com/rally/#dashboard">
   <picture>
@@ -149,7 +151,9 @@ The installer verifies the Git revision, saves a versioned copy under
 folder. When safe, it also creates `~/.local/bin/rally`. It leaves services,
 logins and home instructions alone. Add the PATH line to your shell
 configuration if needed. See [installation and upgrades](docs/peers.md#install-and-upgrade)
-for previews and rollback.
+for previews and rollback. On a shared desktop, install in a
+[private sender directory](docs/peers.md#install-a-sender-on-a-managed-desktop)
+without changing the permissions of your home folder.
 
 ## Send your first task
 
@@ -227,8 +231,12 @@ set of tasks. Check it anywhere with `rally work "$work_id" --human`.
 
 The sending peer manages the order until it offers a
 [handoff](docs/orchestration.md#hand-off-management) and the next peer
-accepts. The worker and running sessions stay in place. Private results
-stay with the original sender.
+accepts. The worker and running sessions stay in place.
+
+On the original sender, run `rally inbox --human` to see questions,
+published results and finished tasks across workers. Each row gives you
+the next command. The [inbox](docs/requests.md#check-your-inbox) keeps
+the content private even after a handoff.
 
 ## Guides
 

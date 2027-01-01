@@ -10,7 +10,7 @@ import stat
 import time
 
 from . import (amend, cancel, handover, mailbox, mesh, orders, packets, preflight, queue_reasons,
-               rebalance, receipt_history, shared_work)
+               rebalance, receipt_history, resource_diagnostics, shared_work)
 from .preflight import _budget, placement
 from .resources import host_gate
 
@@ -103,6 +103,9 @@ def live(network, home, request):
             reports[name]["state"] = "offline"
         for machine in reports.values():
             machine["host_gate"] = host_gate(machine)
+            details = resource_diagnostics.describe(machine, machine.pop("diagnostics", None))
+            if details:
+                machine["diagnostics"] = details
         try:
             remember(home, request["project"], reports)
         except (OSError, ValueError):
