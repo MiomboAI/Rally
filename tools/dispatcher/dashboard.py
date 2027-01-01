@@ -36,7 +36,7 @@ ASSETS.update({
 HARNESS_LABELS = {"codex": "Codex", "claude-code": "Claude Code", "claude": "Claude Code",
                   "agy": "Antigravity", "antigravity": "Antigravity", "kimi": "Kimi",
                   "kimi-code": "Kimi Code", "pi": "Pi"}
-TASK_FIELDS = """id group member project kind machine target source orchestrator workflow parent_task
+TASK_FIELDS = """id group member project kind machine target source owner work_id orchestrator workflow parent_task
     state phase created started finished generation scope mib harness model effort fast persistent
     draining blocker fallback blocked_since checked_at retry_at revisions moved_from""".split()
 MACHINE_FIELDS = """machine state role at active queued slots occupied os load available_mib spare_mib pending_mib default_mib
@@ -54,6 +54,8 @@ def fields(row, names):
 def public_task(row):
     row = queue_reasons.progress(row)
     task = fields(row, TASK_FIELDS)
+    if handoff := fields(row.get("handoff"), ("sender", "recipient", "state", "expires_at", "resolved_at")):
+        task["handoff"] = handoff
     if task.get("state") in queue_reasons.TASK_STATES:
         task["guidance"] = row["guidance"]
         if row.get("reason_codes"):

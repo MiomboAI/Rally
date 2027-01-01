@@ -29,7 +29,7 @@ rally wait "$task_id" --timeout 300
   on one worker. Send separate orders to different workers.
 - Use `rally preflight` for a read-only preview. If an order needs a
   repository selector, use `rally amend "$task_id" --repo NAME` at its
-  origin before launch. Automatic placement can change workers before
+  current owner before launch. Automatic placement can change workers before
   the first reservation. Follow the same task IDs.
 - Keep explicit model, effort, speed and session settings intact.
   Defaults are the best current model and maximum effort. Workers check
@@ -40,6 +40,18 @@ rally wait "$task_id" --timeout 300
   reply, run `rally receipt "$request_id"` from the original
   machine and project context. Never resubmit an uncertain order under
   another key. Check status for verified execution and effective settings.
+- Several desks can send and follow work directly. If multiple desks
+  may submit the same order, run `rally preflight --share` once with
+  its placement settings. Preserve the returned `work_id`. Include
+  `--work-id "$work_id"` from the first submit and on every retry.
+  Use `rally work "$work_id"` to check every task on its pinned worker.
+  Each fresh ID describes separate work.
+- For an authorized handoff, the owner runs `rally handoff "$task_id" --to "$peer"`.
+  The recipient checks `rally status "$task_id"` and runs
+  `rally handoff "$task_id" --accept "$offer_id"` within 15 minutes.
+  Until then the owner can use `--revoke "$offer_id"`. The group stays
+  on its worker. Follow `owner` for corrections and cancellation and
+  `source` for private results. Labels do not grant access.
 - An orchestrator can tag orders with `--workflow ID`, `--orchestrator NAME`
   and `--parent-task TASK_ID`. Use `rally list --workflow ID --all`
   to include finished work. Follow the returned `before` cursor with

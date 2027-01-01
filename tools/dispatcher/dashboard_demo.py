@@ -79,10 +79,15 @@ def sample(history):
         settings = dict(harness="codex", model="gpt-6.3", effort="ultra", fast=True, persistent=True)
         scope = "read-only" if kind in ("review", "audit", "plan") else "worktree"
         row = dict(id=identity(i), project=project, mib=8192, kind=kind, target=worker, created=started-4,
-                   source=source, state=state, phase=state, workflow=workflow, orchestrator=agent,
+                   source=source, owner=source, state=state, phase=state, workflow=workflow, orchestrator=agent,
                    scope=scope, **settings)
         if i == 0:
-            row.update(automatic=True, moved_from="office-pc")
+            row.update(automatic=True, moved_from="office-pc",
+                       handoff=dict(sender=source, recipient="laptop-1", state="accepted", resolved_at=now-45))
+            row["owner"] = row["handoff"]["recipient"]
+        if i == 1:
+            row.update(work_id=f"w1:{worker}:{identity(80)}:{identity(81)}",
+                       handoff=dict(sender=source, recipient="my-macbook", state="pending", expires_at=now+600))
         if i == 12:
             row.update(revisions=1)
         if kind != "plan":

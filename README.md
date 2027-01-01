@@ -19,7 +19,7 @@
 
 <p align="center">
   <a href="https://github.com/MiomboAI/Rally/actions/workflows/conformance-tools.yml"><img src="https://img.shields.io/github/actions/workflow/status/MiomboAI/Rally/conformance-tools.yml?branch=main&amp;label=tests%20%2B%20evals&amp;style=flat-square&amp;labelColor=193536" height="19" alt="Tests and evaluations on main"></a>
-  <a href="docs/evaluations.md"><img src="https://img.shields.io/badge/scenarios-11-0D1B37?style=flat-square&amp;labelColor=193536" height="19" alt="Offline evaluations, 11 scenarios"></a>
+  <a href="docs/evaluations.md"><img src="https://img.shields.io/badge/scenarios-12-0D1B37?style=flat-square&amp;labelColor=193536" height="19" alt="Offline evaluations, 12 scenarios"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0D1B37?style=flat-square&amp;labelColor=193536" height="19" alt="MIT license"></a>
 </p>
 
@@ -213,6 +213,22 @@ tasks with `rally list --human`. Omit `--human` for JSON.
   model and maximum effort.
 - If your queued task needs a repository name, correct it from the sender
   with [`rally amend TASK_ID --repo NAME`](docs/requests.md#correct-a-queued-task).
+
+### Pick up an order from another desk
+
+A desk is the person, agent or app using Rally to send and follow work.
+You can have several. Each talks directly to the worker, even if the
+other desks are offline.
+
+When two desks might send the **same** order, run `rally preflight --share`
+once with the project and settings. Give both desks the returned work ID.
+With `rally submit --work-id "$work_id"` and the same order, they get one
+set of tasks. Check it anywhere with `rally work "$work_id" --human`.
+
+The sending peer manages the order until it offers a
+[handoff](docs/orchestration.md#hand-off-management) and the next peer
+accepts. The worker and running sessions stay in place. Private results
+stay with the original sender.
 
 ## Guides
 

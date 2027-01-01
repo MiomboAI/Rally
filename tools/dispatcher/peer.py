@@ -11,8 +11,9 @@ import threading
 import time
 import traceback
 
-from . import (amend, client, collector, currency, desktop, glm, intake, mailbox, mesh, meter, orders, packets, preflight, provider_wait, record,
-               queue_reasons, reassignment, rebalance, resources, scope, setup_cli, supervision, sync, wire, workload)
+from . import (amend, client, collector, currency, desktop, glm, handover, intake, mailbox, mesh, meter, orders,
+               packets, preflight, provider_wait, record, queue_reasons, reassignment, rebalance, resources,
+               scope, setup_cli, shared_work, supervision, sync, wire, workload)
 from .engine import Engine
 from .routes import Routes
 from .placement import check_capabilities, load_blocker, occupied_sessions, pending_mib, pool_blocker, rank, session_limit
@@ -357,9 +358,29 @@ class Destination:
         store = Store(self.db)
         with closing(store.db):
             action = body.get("action")
+            if action == "handoff":
+                try:
+                    result = handover.apply(store, self.config, source, project, key, body)
+                except ValueError as exc:
+                    result = dict(error=str(exc))
+                return dict(result, request=key, destination=self.name)
+            if action == "work" or "work_id" in body and action in ("submit", "adopt"):
+                try:
+                    members = self.config["members"]
+                    worker = shared_work.destination(body.get("work_id"), members, self.config.get("workers", members))
+                    if worker != self.name or action == "adopt" or request.get("automatic"):
+                        raise ValueError("work ID requires direct delivery to its selected worker")
+                    if action == "work":
+                        if body.keys() != {"action", "work_id"}:
+                            raise ValueError("invalid shared work lookup")
+                        result = intake.work(store, body["work_id"])
+                        return dict(result, request=key, destination=self.name)
+                except ValueError as exc:
+                    return dict(error=str(exc), request=key, destination=self.name)
             if action in ("changes", "answer", "revise"):
                 from . import coding
-                result = coding.respond(store, self.name, source, project, body, self.config.get("node"))
+                result = coding.respond(store, self.name, source, project, body, self.config.get("node"),
+                                        config=self.config)
                 if result.get("accepted") is True:
                     from . import feedback
                     # Publish only after the acceptance has committed. A lost
@@ -389,6 +410,7 @@ class Destination:
                     report = self.glm_refresh.snapshot(report, self.name, timeout=4)
                 result = snapshot(store, self.name, report, node, self.config.get("default_mib", 1024))
                 result["receiver_revision"] = self.receiver_revision
+                result["desk_version"] = 1
                 if self.config.get("node", {}).get("os") == "Linux" and (
                         not result.get("launcher_revision") or result["launcher_revision"] == self.receiver_revision):
                     result["coding_version"] = 1
@@ -424,7 +446,7 @@ class Destination:
                 if (body.keys() != {"action", "successor"} or not isinstance(successor, str)
                         or successor == self.name or successor not in self.config.get("workers", self.config["members"])):
                     return dict(error="invalid successor")
-                result = reassignment.release(store, source, project, key, successor)
+                result = reassignment.release(store, source, project, key, successor, config=self.config)
                 return dict(result, request=key, destination=self.name)
             if action == "amend":
                 try:

@@ -1,9 +1,9 @@
-"""Origin-only corrections to queued orders. Never rewrite a submission or a launch."""
+"""Owner-only corrections to queued orders. Never rewrite a submission or a launch."""
 from __future__ import annotations
 
 import json
 
-from . import mailbox, mesh, orders
+from . import handover, mailbox, mesh, orders
 
 FIELDS = ("repo", "mib", "model", "effort", "requires", "provider", "project")
 
@@ -34,6 +34,8 @@ def send(network, key, project, body):
         raise ValueError("cannot identify one current owner of the task")
     name, row = owners[0]
     update = dict(action="amend", task=task, change=change, revision=row.get("revisions", 0))
+    if row.get("owner_revision"):
+        update["owner_revision"] = row["owner_revision"]
     try:
         reply = network.call(name, dict(query, target=name, body=update))
         if (reply.get("destination") != name or reply.get("request") != key or reply.get("pending")
@@ -47,7 +49,7 @@ def send(network, key, project, body):
 
 def apply(store, config, source, project, key, body, check_repo):
     task, change, revision = body.get("task"), body.get("change"), body.get("revision")
-    if (set(body) != {"action", "task", "change", "revision"} or not isinstance(task, str)
+    if (set(body) - {"owner_revision"} != {"action", "task", "change", "revision"} or not isinstance(task, str)
             or not mailbox.KEY.fullmatch(task) or type(revision) is not int or revision < 0
             or not isinstance(change, dict) or not change or change.keys() - set(FIELDS)):
         raise ValueError("invalid amendment")
@@ -55,9 +57,14 @@ def apply(store, config, source, project, key, body, check_repo):
     with store.write():
         row = store.get(task)
         job = row["job"]
-        origin = job.get("request_origin", {})
-        if origin.get("source") != source or origin.get("confined", "") != project or not job.get("order_id"):
-            raise ValueError("only the submitting peer and project can correct this order")
+        state = handover.current(store, job)
+        if not handover.authorized(state, config, job, source, project) or not job.get("order_id"):
+            if not state["version"]:
+                raise ValueError("only the submitting peer and project can correct this order")
+            raise ValueError("only the current owner and project can correct this order")
+        version = body.get("owner_revision", 0)
+        if type(version) is not int or version != state["version"]:
+            raise ValueError("ownership changed, check current status before correcting")
         prior = store.rows("SELECT task,revision,changes FROM amendment WHERE source=? AND request=?", source, key)
         if prior:
             if prior[0]["task"] != task or prior[0]["changes"] != encoded:
@@ -75,6 +82,8 @@ def apply(store, config, source, project, key, body, check_repo):
             raise ValueError("cannot change the repository of an existing worktree")
         if "project" in change and not isinstance(change["project"], str):
             raise ValueError("invalid project")
+        if "project" in change and state["version"]:
+            raise ValueError("a handoff keeps the original project")
         if "project" in change and (
                 project or row["generation"] != 0 or job.get("agents", 1) != 1 or
                 any(job.get(k) for k in ("worktree", "workflow", "parent_task", "base_commit", "capture_changes"))):

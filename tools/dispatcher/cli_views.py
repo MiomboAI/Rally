@@ -155,9 +155,10 @@ def _load(reply):
 
 
 def _listing(reply):
-    rows = [(t["id"], _worker(t), t.get("project"), t.get("harness"), _phase(t), _blocker(t), _next(t))
+    rows = [(t["id"], _worker(t), t.get("owner", t.get("source")), t.get("project"), t.get("harness"),
+             _phase(t), _blocker(t), _next(t))
             for t in reply["tasks"]]
-    lines = (_table(("TASK ID", "WORKER", "PROJECT", "HARNESS", "PHASE", "BLOCKER", "NEXT"), rows)
+    lines = (_table(("TASK ID", "WORKER", "OWNER", "PROJECT", "HARNESS", "PHASE", "BLOCKER", "NEXT"), rows)
              if rows else ["No tasks in this page." if reply.get("before") else "No matching tasks reported."])
     if reply.get("before"):
         lines.append("Continue with the same filters and --all --before " + _text(reply["before"]))
@@ -174,6 +175,20 @@ def _settings(settings):
     return " · ".join(labels)
 
 
+def _desk(row):
+    lines = []
+    for key, label in (("work_id", "Work ID"), ("owner", "Desk owner")):
+        if row.get(key):
+            lines.append(f"{label:<11} {_text(row[key])}")
+    if offer := row.get("handoff"):
+        lines.append("Handoff     " + _text(offer["sender"]) + " → " + _text(offer["recipient"])
+                     + " (" + _text(offer["state"]) + ")")
+        if offer["state"] == "pending":
+            lines.append("Offer ID    " + _text(offer["id"]))
+            lines.append("Expires     " + _text(_reset(offer["expires_at"])) + " UTC")
+    return lines
+
+
 def _details(task):
     task = queue_reasons.progress(task)
     verification = task.get("verification")
@@ -181,7 +196,7 @@ def _details(task):
         verification = {}
     values = [
         ("Task", task.get("id")), ("Phase", _phase(task)), ("Worker", _worker(task)),
-        ("Source", task.get("source")), ("Session", task.get("session")),
+        ("Source", task.get("source")), ("Agent", task.get("orchestrator")), ("Session", task.get("session")),
         ("Project", task.get("project")), ("Corrections", task.get("revisions")), ("Moved from", task.get("moved_from")),
         ("Scope", task.get("scope")),
         ("Workflow", task.get("workflow")), ("Attempt", task.get("generation")), ("Memory MiB", task.get("mib")),
@@ -189,9 +204,13 @@ def _details(task):
         ("Version", verification.get("version")), ("Confined", verification.get("confined")),
         ("Blocker", _blocker(task)), ("Fallback", task.get("fallback")),
     ]
+    if type(task.get("agents")) is int and task["agents"] > 1:
+        values.extend([("Group", task.get("group")), ("Member", f"{task.get('member')} of {task['agents']}")])
     hint = task.get("guidance") if task.get("state") in queue_reasons.TASK_STATES else None
     if hint and hint["actor"] != "none":
         actor = {"rally": "Rally", "worker_owner": "Worker owner", "sender": "Sender"}[hint["actor"]]
+        if hint["actor"] == "sender" and task.get("owner") and task["owner"] != task.get("source"):
+            actor = "Desk owner"
         values += [("Status", hint["state"].replace("_", " ")), ("Who", actor), ("Next", hint["next"])]
     if task.get("draining") is True:
         values.append(("Capacity", "Slot held until the worker confirms exit."))
@@ -200,7 +219,8 @@ def _details(task):
             values.append(("Owner", "On the Linux worker, preview with rally repair reviews --task "
                            + _text(task.get("id")) + " --human."))
     codes = task.get("reason_codes")
-    if (task.get("state") == "queued" and task.get("generation") == 0 and isinstance(codes, list)
+    if (task.get("state") == "queued" and task.get("generation") == 0 and not task.get("owner_revision")
+            and isinstance(codes, list)
             and ("project_link" in codes or "project_missing" in codes)):
         values.append(("Checkout", "Check the current project name. For a renamed standalone order, "
                                    "the submitting peer can use rally amend TASK_ID --new-project NAME."))
@@ -209,7 +229,7 @@ def _details(task):
             at = task.get(field)
             if type(at) in (int, float) and 0 < at < 253402300799:
                 values.append((label, datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")))
-    return [f"{label:<11} {_text(value)}" for label, value in values if value is not None and value != ""]
+    return [f"{label:<11} {_text(value)}" for label, value in values if value is not None and value != ""] + _desk(task)
 
 
 def render(action, reply):
@@ -229,6 +249,10 @@ def render(action, reply):
             lines.append(label + "  " + _text(reply["target"]) + "  " + _settings(reply))
             if reply.get("selection") in _SELECTION:
                 lines.append(_SELECTION[reply["selection"]])
+        if reply.get("work_id"):
+            lines.append("Work ID  " + _text(reply["work_id"]))
+        if reply.get("error") and reply.get("target"):
+            lines.append(_text(reply["error"]))
         if not rows:
             lines.append(_text(reply.get("error") or "No workers available"))
     elif "error" in reply:
@@ -242,6 +266,14 @@ def render(action, reply):
         lines = _load(reply)
     elif action == "list":
         lines = _listing(reply)
+    elif action == "work":
+        lines = ["Worker      " + _text(reply["target"]), "Source      " + _text(reply["source"]), *_desk(reply)]
+        lines += _table(("MEMBER", "TASK ID", "STATE"), [(t["member"], t["id"], t["state"]) for t in reply["tasks"]])
+    elif action == "handoff":
+        if reply.get("pending"):
+            lines = [_text(reply["blocker"]), _text(reply["fallback"])]
+        else:
+            lines = ["Group       " + _text(reply["group"]), *_desk(reply)]
     else:
         lines = _details(reply["task"])
     for name, reason in sorted(reply.get("unavailable", {}).items()):

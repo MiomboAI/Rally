@@ -80,6 +80,11 @@ def public_codes(codes):
 def guidance(row, *, now=None):
     """Versioned display state, independent of durable task and eligibility states."""
     def result(state, actor, action, text, reason=None):
+        if row.get("owner") and row["owner"] != row.get("source"):
+            if reason == "project_link":
+                text = "Check the current project and repository with the desk owner."
+            elif reason == "settings":
+                text = "Review the ordered settings with the desk owner."
         return dict(version=1, state=state, actor=actor, action=action, next=text, reason=reason)
 
     state = row.get("state")

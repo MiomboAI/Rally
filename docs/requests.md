@@ -27,6 +27,13 @@ To group related orders, add `--workflow sample-review` and optionally
 child to an existing task. These labels are visible to all peers. See
 [agent workflows](orchestration.md) for exact formats and recovery.
 
+When multiple desks may send **one** order, [share a work ID](orchestration.md#share-one-order)
+from a single `rally preflight --share`. Include `--work-id "$work_id"`
+on every submission. The worker returns the original task IDs on a
+match. Run `rally work "$work_id"` anywhere to read the whole group's
+public state without submitting anything. A local request key alone
+protects retries from just that sender.
+
 A confined lane uses its originating project. Inside a project directory,
 Rally infers the project slug. Elsewhere, supply `--project` or configure a default.
 A Linux worker creates a linked worktree from its local canonical checkout.
@@ -129,7 +136,7 @@ For example, a queued order targeting an old checkout link may return
 | `ready` | Preview passed. The worker still checks the submitted order. |
 | `waiting` | Rally will retry a queued task as capacity, workspace or preparation allows. |
 | `checking` | Evidence is missing, expired or awaiting verification. |
-| `needs_action` | The sender or worker owner should inspect a setting, resource or held order. |
+| `needs_action` | The current desk owner or worker owner should inspect a setting, resource or held order. |
 | `running`, `complete`, `failed`, `cancelled` | Current task outcome. Check `draining` separately for slots still held. |
 
 `actor` is `rally`, `sender`, `worker_owner` or `none`. The optional
@@ -201,7 +208,7 @@ rally amend "$task_id" --repo sample
 rally status "$task_id" --human
 ```
 
-Run this from the submitting peer and original project context. Correct
+Run this from the current desk owner in the original project context. Correct
 one task at a time with `--repo`, `--mib`, `--model`, `--provider`, `--effort`
 or repeated `--requires` (replaces the requirement list). The worker records
 the change and increments `revisions`. The original request, task ID, brief
@@ -225,8 +232,9 @@ rally status "$task_id" --human
 
 The worker checks the new checkout and recalculates the worktree path.
 Omit `--repo` to keep the original repository selector. Group orders,
-workflows, pinned snapshots, continuations and existing worktrees keep
-their original project. A confined sender cannot change project.
+workflows, pinned snapshots, continuations, orders with handoff history
+and existing worktrees keep their original project. A confined sender
+cannot change project.
 
 ## Review a private packet with six agents
 
@@ -329,8 +337,9 @@ proof of release from the previous worker. A missing response never proves
 release. During a transfer, check the original receipt if status is between
 owners. The old and new workers must be able to communicate.
 
-A named target, an existing worktree, a correction or a reservation of any
-group member keeps the group on its worker. Orders accepted by older releases
+A named target, a shared work ID, an offer to hand off management, an
+existing worktree, a correction or a reservation of any group member
+keeps the group on its worker. Orders accepted by older releases
 also stay on their worker. An automatic order never revisits a prior owner.
 Use `status` for the current worker and `moved_from` for the previous one.
 
@@ -450,9 +459,12 @@ the digest and base64-encoded content. Treat that reply as private.
 
 ## Cancel a task or withdraw an order
 
-Run these commands from the originating machine and project context.
-A task ID names one member of a swarm. The request key names the whole
-order, including any members that were accepted before a reply was lost.
+Run `cancel TASK_ID` from the current desk owner in the original project
+context. It names one member of a swarm. On the original sender, the
+request key names the whole order, including members accepted before
+a reply was lost. After an accepted [handoff](orchestration.md#hand-off-management),
+only task cancellation by the current owner is available. A second desk's
+retry key cannot withdraw an accepted group.
 
 ```sh
 rally cancel "$task_id"

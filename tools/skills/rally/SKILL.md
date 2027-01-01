@@ -21,6 +21,17 @@ for the bundled guide and `rally submit --help` for supported settings.
   Submit distinct briefs or destinations separately. Group related tasks
   with `--workflow "$workflow"` and track them with
   `rally list --workflow "$workflow" --all`. Keep private data out of shared labels.
+- **Share one order.** When multiple desks may send the same work, run
+  `rally preflight --share` once with the intended settings. Save the
+  `work_id` before submitting. Use `--work-id "$work_id"` from the first
+  submit on every desk. Query `rally work "$work_id"` for all task IDs
+  and states on the pinned worker. Never mint a second ID to recover.
+- **Hand off.** Only when authorized, the current owner offers a group with
+  `rally handoff "$task_id" --to "$peer"`. The recipient checks status
+  and uses `rally handoff "$task_id" --accept "$offer_id"` within 15 minutes.
+  Until then the owner can use `--revoke "$offer_id"`. Follow `owner` for
+  corrections or task cancellation. Private results stay with `source`.
+  An orchestrator label grants no control.
 - **Confirm.** Save the request ID and all task IDs. On the sender,
   `rally job "$request_id" --human` observes the group without sending
   work. Inspect `guidance` to distinguish waiting, checking and owner
@@ -30,6 +41,6 @@ for the bundled guide and `rally submit --help` for supported settings.
   for the phase and verified settings before reporting execution. Surface
   blockers and the active fallback immediately. Automatic orders can
   move before reservation. Use the same IDs. Correct a queued checkout
-  at the origin with `rally amend "$task_id" --repo NAME`.
+  on the current owner's peer with `rally amend "$task_id" --repo NAME`.
   Use `rally wait "$task_id"` to wait for completion. Timeout leaves the
   task running. Fetch a returned file with `rally result "$task_id" --output "$new_file"`.

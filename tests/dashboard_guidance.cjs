@@ -26,6 +26,16 @@ vm.runInNewContext(functions + `
   assert.equal(tasks.filter(matches).length,2);
   assert.ok(pendingTasks.every(t=>!needsHelp(t)));
   assert.ok(taskDetails(pendingTasks[1]).includes("Reported reset"));
+  assert.ok(taskDetails(tasks[0]).includes("my-macbook → laptop-1 · Accepted"));
+  assert.ok(taskDetails(tasks[1]).includes("Offer expires"));
+  assert.ok(taskDetails(tasks[1]).includes(tasks[1].work_id));
+  assert.ok(!taskDetails({...tasks[0],owner:"<example>"}).includes("<example>"));
+  const oldFilters = filters;
+  filters = {};
+  search = tasks[1].work_id;
+  assert.equal(tasks.filter(matches).length,1);
+  search = "";
+  filters = oldFilters;
   for (const text of ["Needs action","Sender","Check the current project","Blocked since","Last check","Next check"]) {
     assert.ok(taskDetails(action).includes(text), text);
   }

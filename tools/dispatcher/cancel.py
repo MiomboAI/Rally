@@ -19,6 +19,8 @@ def task(network, key, project, task_id):
         return dict(error="task identity is ambiguous, no cancellation sent")
     target = owners[0]
     message = dict(query, target=target, body=dict(action="cancel", task=task_id))
+    if revision := reports[target]["task"].get("owner_revision"):
+        message["body"]["owner_revision"] = revision
     try:
         result = network.call(target, message)
         if result.get("request") != key or result.get("destination") != target or result.get("pending"):
@@ -42,9 +44,13 @@ def _save(fd, name, value, limit):
 def requested(fd, key):
     try:
         mailbox.read(fd, key + ".withdraw", mailbox.MAX_REQUEST)
-        return True
     except FileNotFoundError:
         return False
+    try:
+        mailbox.read(fd, key + ".denied", mailbox.MAX_REPLY)
+        return False
+    except FileNotFoundError:
+        return True
 
 
 def withdraw(network, fd, key, project):
@@ -79,6 +85,11 @@ def withdraw(network, fd, key, project):
                 raise ValueError("original destination is no longer a worker")
             result = network.call(target, dict(request=key, project=project, target=target,
                                                body=dict(action="withdraw")))
+            # Only an explicitly confirmed, already committed order can reject
+            # withdrawal. Keep its receipt readable, without a perpetual retry.
+            if (result.get("request") == key and result.get("destination") == target
+                    and result.get("withdrawn") is False and result.get("error") and not result.get("pending")):
+                return _save(fd, key + ".denied", result, mailbox.MAX_REPLY)
             if (result.get("request") != key or result.get("destination") != target
                     or result.get("withdrawn") is not True or result.get("pending")):
                 raise ValueError(result.get("error") or "worker did not confirm withdrawal")

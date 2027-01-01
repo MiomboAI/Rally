@@ -25,6 +25,10 @@ private network. Derive the source from the connection. Each peer keeps
 a local copy of the roster. Work needs no project catalog, preapproved
 template, third-party permission or shared database.
 
+A desk is a person, agent or app operating from a peer. Multiple desks
+can work concurrently. The authority boundary is the enrolled device
+and its project context. Agent names are display labels.
+
 Rally governs work explicitly dispatched through it. Local development
 remains independent on every machine.
 
@@ -71,18 +75,34 @@ IDs. Reject a conflicting reuse. If a reply is lost, retry the same key at
 the original device. Never redirect a possibly accepted order or generate
 a second order to discover the first one's status.
 
+An optional shared work ID binds the selected worker and its enrolled
+device before the first submission. The worker serializes acceptance
+across senders, preserving each local retry key. An identical order
+may carry a different orchestrator label. A match returns the original
+task group. A conflict never starts work. A lookup by work ID returns
+only public group metadata. A different ID always denotes distinct work.
+
 Only a confirmed, automatically placed group can change workers before
 any reservation. The sender must pin one successor. The worker must
 atomically remove the entire group from scheduling and retain the release.
 The successor verifies that decision, the IDs and the unchanged order with
 the previous owner before accepting. Preserve the original request and
-task IDs across retries. A named target, saved workspace, amendment or
-earlier attempt closes this option.
+task IDs across retries. A named target, shared work ID, handoff offer,
+saved workspace, amendment or earlier attempt closes this option.
 
-The originating peer and project can correct a queued task before launch.
+The current desk owner in the original project context can correct an
+eligible queued task before launch or cancel an individual task.
 Preserve the original submission, record each correction separately and
 serialize corrections with reservation and release. A placement preview
 discloses no brief or private input and creates no order.
+
+The original peer starts as desk owner. The worker can transfer management
+of a group only by an explicit offer from its current owner and timely
+acceptance from the named peer. Bind both devices, check the project
+context and serialize resolution with cancellation and release. Keep the
+original source and private access intact. Reject stale ownership revisions,
+old withdrawals and conflicting or expired offers. Never signal a session
+or move a task during a handoff.
 
 A worker records each attempt before launch, claims it once and reconciles
 unfinished attempts on restart. A missing response alone cannot establish
@@ -124,7 +144,8 @@ its own tasks. Fleet views must identify incomplete coverage.
 | Query | Required information |
 | --- | --- |
 | Load | All peers and their roles, worker capacity, occupancy, queue depth and blockers |
-| List | Task IDs, origin, destination, project, state and progress across workers |
+| List | Task IDs, origin, desk owner, destination, project, state and progress across workers |
+| Work | All task IDs, states, source, desk owner and latest handoff for a shared order |
 | Status | One task's attempts, requested settings, execution evidence, blockers and retry progress |
 | Receipt | The initiating peer's saved order outcome or same-key recovery |
 | Result | Verified private output for the originating machine and project context |
@@ -172,6 +193,9 @@ session. Reject attempts without this evidence.
   lower the model, and a stale harness cannot run the task.
 - Drop an acceptance reply, retry with the original key and confirm that
   the worker created no additional tasks. Check restart recovery.
+- Submit the same shared work ID concurrently from separate peers. Verify
+  one group, then race acceptance against revocation of a handoff. Verify
+  one owner and unchanged private access.
 - Compare the requested settings, scope and resource limits with observed
   execution. Confirm that a different peer can see progress while only
   the originating context can retrieve private results.

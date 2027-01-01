@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from . import mailbox
+from . import mailbox, shared_work
 
 
 SETTINGS = ("harness", "model", "provider", "effort", "fast", "persistent", "scope", "mib",
@@ -38,6 +38,11 @@ def confirmed(fd, key, order, reply):
         moves = []
         visited = {initial}
         _require(isinstance(route["device"], str) and route["device"])
+        if "work_id" in order:
+            _require(order["work_id"] == route["order"].get("work_id") == first.get("work_id")
+                     and order.get("target") == initial and mailbox.SLUG.fullmatch(first["source"])
+                     and type(first.get("reused", False)) is bool and not first.get("movable"))
+            shared_work.destination(order["work_id"], {initial: route["device"]}, [initial])
         devices = {route["device"]}
         current = first
         # A gap before a later acceptance must not look like a shorter chain.
