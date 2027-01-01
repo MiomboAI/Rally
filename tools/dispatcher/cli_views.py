@@ -79,6 +79,10 @@ def _load(reply):
     rows, warnings, quotas, pressure = [], [], [], []
     for name, machine in sorted(reply["machines"].items()):
         state = machine.get("state")
+        maintenance = machine.get("maintenance")
+        if isinstance(maintenance, dict) and maintenance.get("state") in ("roster_changed", "release_mismatch"):
+            warnings.append(f"Warning  {_text(name)}  Local roster or release changed. "
+                            "Check service pins before restarting the receiver.")
         if state in ("idle", "busy", "full") and not machine.get("unreachable"):
             slots = f"{_text(machine.get('occupied'))}/{_text(machine.get('slots'))}"
             memory = machine.get("spare_mib")

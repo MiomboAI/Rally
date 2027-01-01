@@ -245,6 +245,7 @@ def snapshot(store, name, report, node, default_mib=1024):
         # consults the requested harness, even on an all-unavailable worker.
         blocker = next(iter(provider_blockers.values()))
     return dict(machine=name, at=sample.get("at"), state=state, occupied=used, slots=slots,
+                maintenance=report.get("maintenance", {}),
                 launcher_revision=launcher_revision(node),
                 probe_until=sample["at"] + node["ttl"] if fresh else None,
                 pressure_shadow=sample.get("pressure_shadow") if fresh else None,
@@ -285,6 +286,7 @@ class Destination:
         self.inventory_lock = threading.Lock()
         self.report = {}
         self.login_refresh = self.glm_refresh = None
+        self.roster_path = None
         self.intake_config = dict(config, nodes={k: {} for k in config["members"]})
 
     def stream(self, source, request, sock):
@@ -468,13 +470,19 @@ class Destination:
             return dict(result, request=key, destination=self.name)
 
     def run(self):
+        from . import bundled_skill
         store = Store(self.db)
         with closing(store.db):
             engine = Engine(store, self.routes, self.root)
+            next_check, maintenance = 0, {}
             while True:
                 self.wake.clear()
                 try:
-                    self.report = engine.cycle()
+                    if self.roster_path and time.monotonic() >= next_check:
+                        next_check = time.monotonic() + 60
+                        maintenance = bundled_skill.maintain(Path.home(), self.roster_path,
+                                                              self.config, self.receiver_revision)
+                    self.report = dict(engine.cycle(), maintenance=maintenance)
                     scope.atomic(self.root / "latest.json", self.report)
                 except Exception:
                     traceback.print_exc()
@@ -515,6 +523,7 @@ def serve(config, root, *, config_path=None):
         from . import bundled_skill
         bundled_skill.reconcile(Path.home(), config["node"])
         peer = Destination(config, network.name, root, LocalRoutes(config, root, network.name))
+        peer.roster_path = config_path
         with network.listen(peer.accept, stream=peer.stream) as listener:
             if config.get("recover_login") is True:
                 peer.login_refresh = collector.DemandRefresh(config, config_path, peer.wake)

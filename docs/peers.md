@@ -62,6 +62,19 @@ release without switching the CLI. It leaves custom links in place.
 If the CLI and worker use different revisions during a rollout, a skill
 warning can appear until the worker restarts with the matching launcher.
 
+On the default Linux roster the running receiver also retries missed
+updates to receipt-owned bundled links at most once a minute. It checks
+the saved roster, release pins and installer lock first. A changed roster
+or a different CLI revision suspends these updates and appears as a
+maintenance warning in `rally load --human`. The receiver leaves external
+links, permissions, login credentials and service configuration alone.
+Normal discovery continues to check declared registrations separately.
+
+On connection refusal or a lost route, an unpinned direct sender can
+refresh the local peer map once before sending any bytes. A new address
+must still identify the same enrolled machine. A failed write or missing
+response stays with the original delivery and its receipt.
+
 ## Connect two machines
 
 In this example `laptop-a` only sends and `node-a` both sends and runs tasks.

@@ -1,5 +1,6 @@
 """Release changes in disposable, isolated user homes."""
 from copy import deepcopy
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -47,6 +48,44 @@ class BundledSkillFixture(unittest.TestCase):
 
 
 class BundledSkillTests(BundledSkillFixture):
+    def test_periodic_recovery_needs_matching_pins_roster_and_receipt(self):
+        base = self.home / ".local/share/rally-tools"
+        command = base / "bin/rally"
+        command.parent.mkdir()
+        current = self.launcher.parent
+        (current / "tools/rally").touch(mode=0o700)
+        command.symlink_to(current / "tools/rally")
+        self.link.symlink_to(self.first)
+        path = self.state / "config.json"
+        config = dict(node=self.node)
+        path.write_text(json.dumps(config))
+        # No ownership receipt. The startup routine only updates the runtime view.
+        self.assertEqual(bundled_skill.reconcile(self.home, self.node), 0)
+
+        def retry():
+            return bundled_skill.maintain(self.home, path, config, current.name)
+
+        self.assertEqual(retry(), dict(state="checked", updated=0))
+        self.record()
+        fd = os.open(base, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.assertEqual(retry()["state"], "upgrade_in_progress")
+        finally:
+            os.close(fd)
+        old = path.read_text()
+        path.write_text(json.dumps(dict(config, interval=30)))
+        self.assertEqual(retry()["state"], "roster_changed")
+        path.write_text(old)
+        self.assertEqual(bundled_skill.maintain(self.home, path, config, "c"*40)["state"], "release_mismatch")
+        with patch.object(bundled_skill.platform, "system", return_value="Darwin"):
+            self.assertFalse(retry())
+        self.assertEqual(self.link.readlink(), self.first)
+        self.assertEqual(retry(), dict(state="checked", updated=1))
+        self.assertEqual(retry(), dict(state="checked", updated=0))
+        self.assertEqual(self.link.readlink(), self.second)
+        self.assertEqual(path.read_text(), old)
+
     def test_advanced_link_and_old_declaration_reconcile_without_persistent_changes(self):
         original = deepcopy(self.views)
         self.link.symlink_to(self.second)

@@ -164,7 +164,10 @@ def collect(fd, path, pool_id, *, local_slots=None):
     if reason:
         # A valid exhausted reading has been published. Failure to observe is a
         # different outcome, even when both prevent new work.
-        return dict(ok=False, error=reason, measured=row["status"] == "exhausted")
+        result = dict(ok=False, error=reason, measured=row["status"] == "exhausted")
+        if row.get("issue") == "login_changed":
+            result["login_changed"] = True
+        return result
     return dict(ok=True, observed_at=started, model=row["model"], local_limit=local_slots or meter.DEDICATED_LIMIT,
                 provider_slots=None)
 
@@ -198,6 +201,8 @@ def _refresh_due(fd, config, config_path, path, now):
     at = previous.get("observed_at")
     if not number(at) or at > now or now - at >= min(30, min(lifetimes) / 2):
         return True
+    if row.get("issue") == "login_changed":
+        return now - at >= 5
     # A reset invalidates even recently observed capacity. Never infer a refill.
     return any(number(w.get("resets_at")) and w["resets_at"] <= now for w in row.get("windows", []))
 
@@ -246,7 +251,7 @@ def run(config, config_path, *, watch, recovery=False, measurement=False):
                 print(json.dumps(result), flush=True)
                 if not watch:
                     return int(not (result["ok"] or (measurement and result.get("measured"))))
-                time.sleep(30)
+                time.sleep(5 if result.get("login_changed") else 30)
     except KeyboardInterrupt:
         return 130
 
@@ -257,6 +262,9 @@ class DemandRefresh(refresh.DemandRefresh):
 
     def enabled(self):
         return self.config.get("recover_login") is True and super().enabled()
+
+    def retryable(self, denied):
+        return denied["reason"] == "active login changed during collection" or super().retryable(denied)
 
     def collect(self):
         return not run(self.config, self.path, watch=False, recovery=True)
