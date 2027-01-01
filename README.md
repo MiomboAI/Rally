@@ -236,7 +236,9 @@ accepts. The worker and running sessions stay in place.
 On the original sender, run `rally inbox --human` to see questions,
 published results and finished tasks across workers. Each row gives you
 the next command. The [inbox](docs/requests.md#check-your-inbox) keeps
-the content private even after a handoff.
+the content private even after a handoff. Once you’ve reviewed a finished
+task, run `rally inbox --ack "$task_id"`. Find it again with
+`rally inbox --archived --human`.
 
 ## Guides
 

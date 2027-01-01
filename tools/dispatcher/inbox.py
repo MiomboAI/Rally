@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import uuid
 
@@ -9,6 +10,7 @@ from . import activity, client, intake, mailbox, mesh
 
 TOPICS = ("question", "review", "changes", "possibly_stalled", "held", "failed", "completed")
 TITLES = ("Needs an answer", "Review ready", "Changes ready", "Possibly stalled", "Held", "Failed", "Completed")
+FINISHED = ("failed", "succeeded")
 
 
 def arguments(sub):
@@ -16,7 +18,10 @@ def arguments(sub):
                          help="show this sender's results, questions and completed work")
     cmd.add_argument("--project", help="only this project")
     cmd.add_argument("--target", help="only this worker")
-    cmd.add_argument("--active", action="store_true", help="only sessions still running")
+    view = cmd.add_mutually_exclusive_group()
+    view.add_argument("--active", action="store_true", help="only sessions still running")
+    view.add_argument("--ack", metavar="TASK_ID", help="archive one finished item on this sender")
+    view.add_argument("--archived", action="store_true", help="show items acknowledged on this sender")
     cmd.add_argument("--before", help="continue with the returned cursor")
     cmd.add_argument("--human", action="store_true", help="show next commands")
 
@@ -79,17 +84,72 @@ def _checked(row, name, project):
     return dict(item, worker=name)
 
 
-def inspect(network, home, *, project=None, target=None, before=None, active=False):
+def _marker(network, item):
+    # A different worker, sender device or attempt must never inherit a dismissal.
+    worker = item["worker"]
+    identity = [network.name, network.members[network.name], worker, network.members[worker],
+                item["project"], item["job_id"], item["id"], item["generation"], item["state"], item["topic"]]
+    return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest() + ".seen"
+
+
+def _archived(fd, network, item):
+    if item["state"] not in FINISHED:
+        return False
+    try:
+        return mailbox.read(fd, _marker(network, item), 16) is True
+    except (OSError, ValueError):
+        # A missing or damaged marker cannot hide work.
+        return False
+
+
+def _acknowledge(network, home, context, names, project, task):
+    if not isinstance(task, str) or not mailbox.KEY.fullmatch(task):
+        raise ValueError("expected a task ID from rally inbox")
+    # Status returns the original job ID only to its sender in the right project context.
+    key = uuid.uuid4().hex
+    query = dict(request=key, project=context, body=dict(action="status", task=task))
+    reports = network.gather(query, cursors=dict.fromkeys(names))
+    matches = [(n, r) for n, r in reports.items() if isinstance(r.get("task"), dict) and r["task"].get("id") == task]
+    if len(matches) != 1:
+        raise ValueError("cannot confirm one worker for this task, check rally inbox or specify --target")
+    name, reply = matches[0]
+    row = reply["task"]
+    if (reply.get("request") != key or reply.get("destination") != name or "error" in reply
+            or reply.get("pending") or reply.get("unreachable") or reply.get("redirect")
+            or row.get("source") != network.name or row.get("machine") != name
+            or row.get("state") not in FINISHED or row.get("draining") is not False
+            or type(row.get("finished")) not in (float, int) or not 0 < row["finished"] < 2**53):
+        raise ValueError("only the original sender can acknowledge a finished, fully exited task")
+    entry = _entry(dict(row, job_id=reply.get("job_id")))
+    if entry is None:
+        raise ValueError("confirm this task on its original sender and in its original project context")
+    item = _checked(entry, name, project)
+    with mailbox.directory(home, context, create=True) as fd:
+        try:
+            mailbox.publish(fd, _marker(network, item), True, 16)
+        except FileExistsError:
+            if not _archived(fd, network, item):
+                raise ValueError("invalid inbox acknowledgement") from None
+    return dict(version=1, sender=network.name, worker=name, archived=task, generation=item["generation"], ready=True)
+
+
+def inspect(network, home, *, project=None, target=None, before=None, active=False, ack=None, archived=False):
+    if active and archived:
+        raise ValueError("active sessions cannot be archived")
     if target is not None and target not in network.workers:
         raise ValueError("choose an enrolled worker for the inbox")
     if project is not None and not mailbox.SLUG.fullmatch(project):
         raise ValueError("expected a project name")
     context = mailbox.local_project(home)
-    filters = dict(view="inbox", sender=network.name, device=network.members[network.name],
-                   context=context, project=project, target=target, active=active)
     names = [target] if target else sorted(network.workers)
     if not names:
         raise ValueError("no workers enrolled")
+    if ack is not None:
+        if before is not None or active or archived:
+            raise ValueError("--ack takes one task ID and cannot be combined with a view or cursor")
+        return _acknowledge(network, home, context, names, project, ack)
+    filters = dict(view="archived" if archived else "inbox", sender=network.name, device=network.members[network.name],
+                   context=context, project=project, target=target, active=active)
     cursors = client.history_positions(network, filters, before) if before else dict.fromkeys(names)
     if cursors.keys() - set(names):
         raise ValueError("invalid inbox cursor")
@@ -130,6 +190,13 @@ def inspect(network, home, *, project=None, target=None, before=None, active=Fal
     if more:
         raw = json.dumps([client.history_scope(network, filters), more], separators=(",", ":")).encode()
         cursor = base64.urlsafe_b64encode(raw).decode()
+    if items and not active:
+        try:
+            with mailbox.directory(home, context) as fd:
+                items = [i for i in items if _archived(fd, network, i) == archived]
+        except FileNotFoundError:
+            if archived:
+                items = []
     items.sort(key=lambda r: (TOPICS.index(r["topic"]), -r["created"], r["id"]))
     return dict(version=1, sender=network.name, items=items, before=cursor, unavailable=missing, ready=not missing)
 
@@ -147,6 +214,8 @@ def command(row):
 
 def render(result):
     from . import cli_views
+    if "archived" in result:
+        return f"Archived {result['archived']} on this sender. Find it with rally inbox --archived --human."
     rows = [(TITLES[TOPICS.index(i["topic"])], i["worker"], i["project"], command(i)) for i in result["items"]]
     lines = cli_views._table(("INBOX", "WORKER", "PROJECT", "NEXT"), rows) if rows else ["No items on this page."]
     for name, detail in result["unavailable"].items():

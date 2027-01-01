@@ -291,7 +291,8 @@ Omit --human for JSON output.""")
         network = mesh.Mesh(config, wait)
         if args["action"] == "inbox":
             result = sender_inbox.inspect(network, Path.home(), project=args["project"], target=args["target"],
-                                          before=args["before"], active=args["active"])
+                                          before=args["before"], active=args["active"],
+                                          ack=args["ack"], archived=args["archived"])
             print(sender_inbox.render(result) if human else json.dumps(result, indent=2))
             return int(not result["ready"])
         if args["action"] == "plan":

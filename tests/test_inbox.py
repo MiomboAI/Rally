@@ -66,11 +66,120 @@ class Inbox(unittest.TestCase):
         self.assertTrue(self.db.current(attempt))
         self.assertTrue(self.db.finish(attempt))
         self.assertEqual(self.read()["items"][0]["state"], "succeeded")
+        with self.assertRaises(ValueError):
+            self.read(self.second, ack=task)
+        self.assertEqual(self.read(ack=task)["archived"], task)
+        self.assertFalse(self.read(self.second, archived=True)["items"])
+        self.assertEqual(self.read(archived=True)["items"][0]["topic"], "review")
+        self.assertIn("result", self.run_as(self.first, dict(action="result", task=task)))
         self.assertEqual(self.cli(self.first, "inbox", "--active")["items"], [])
         self.assertEqual(self.read(project="other")["items"], [])
         with patch.dict(self.config["members"], {self.first: key()}):
             self.assertEqual(self.read()["items"], [])
+            self.assertEqual(self.read(archived=True)["items"], [])
+            with self.assertRaises(ValueError):
+                self.read(ack=task)
             self.assertIn("error", self.run_as(self.first, dict(action="result", task=task)))
+
+    def test_one_local_ack_preserves_failure_history_and_other_members(self):
+        task, sibling = self.run_as(self.first, dict(self.body, agents=2), self.key)["ids"]
+        for identity in (task, sibling):
+            self.db.finish(self.start(identity, publish=False), failure="lost")
+        original = self.status(task)
+        items = self.read()["items"]
+        self.assertEqual([r["topic"] for r in items], ["failed", "failed"])
+        network, home = self.desks[self.first]
+        files = set(home.rglob("*"))
+        with patch.object(network, "call", wraps=network.call) as calls:
+            report = self.cli(self.first, "inbox", "--ack", task, "--target", "node-a", "--project", "sample")
+            self.assertEqual(report["archived"], task)
+            self.assertEqual(calls.call_count, 1)
+            self.assertEqual(calls.call_args.args[1]["body"], dict(action="status", task=task))
+        self.assertIn("rally inbox --archived", self.cli(self.first, "inbox", "--ack", task, "--human"))
+        marker, = set(home.rglob("*")) - files
+        self.assertEqual(marker.read_bytes(), b"true\n")
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([r["id"] for r in self.read()["items"]], [sibling])
+        view = self.cli(self.first, "inbox", "--archived", "--project", "sample")
+        self.assertEqual(view["items"], [r for r in items if r["id"] == task])
+        self.assertIn("rally status " + task, self.cli(self.first, "inbox", "--archived", "--human"))
+        self.assertEqual(self.status(task)["task"], original["task"])
+        self.assertEqual(len(self.db.history(task)), 1)
+        self.assertFalse(self.read(archived=True, project="other")["items"])
+        with patch.dict(self.members, {"node-a": key()}):
+            self.assertEqual(self.read()["items"], items)
+        self.db.db.execute("UPDATE task SET generation=generation+1 WHERE id=?", (task,))
+        self.assertFalse(self.read(archived=True)["items"])
+        self.assertEqual(len(self.read()["items"]), 2)
+
+    def test_no_ack_for_live_unconfirmed_or_out_of_scope_items(self):
+        task = self.run_as(self.first, self.body)["id"]
+        network, home = self.desks[self.first]
+        files = set(home.rglob("*"))
+        attempt = self.start(task)
+        with self.assertRaises(ValueError):
+            self.read(ack=task)
+        self.db.finish(attempt, draining=True)
+        with self.assertRaises(ValueError):
+            self.read(ack=task)
+        self.db.retired(attempt)
+        for args in (dict(ack="all"), dict(ack=key()), dict(ack=task, before="bad"),
+                     dict(ack=task, target="node-b"), dict(ack=task, project="other")):
+            with self.assertRaises(ValueError):
+                self.read(**args)
+        with patch.object(mailbox, "local_project", return_value="sample"), self.assertRaises(ValueError):
+            self.read(ack=task)
+        with patch.object(network, "call", side_effect=OSError("private reason")):
+            reply = self.cli(self.first, "inbox", "--ack", task, code=1)
+            self.assertNotIn("private", str(reply))
+        self.assertEqual(set(home.rglob("*")), files)
+        self.assertEqual(self.read()["items"][0]["id"], task)
+
+    def test_archive_is_local_and_keeps_cursors_through_empty_pages(self):
+        old, new = [self.run_as(self.first, self.body)["id"] for _ in range(2)]
+        for task in (old, new):
+            self.db.finish(self.start(task))
+        network, home = self.desks[self.first]
+        with patch.object(intake, "PAGE", 1):
+            self.read(ack=old)
+            top = self.read(archived=True)
+            self.assertFalse(top["items"])
+            self.assertTrue(top["before"])
+            with self.assertRaises(ValueError):
+                self.read(before=top["before"])
+            with patch.object(network, "call", side_effect=OSError("offline")):
+                partial = self.read(archived=True, before=top["before"])
+                self.assertFalse(partial["ready"])
+                self.assertEqual(partial["before"], top["before"])
+            last = self.read(archived=True, before=partial["before"])
+            self.assertEqual([r["id"] for r in last["items"]], [old])
+            self.assertIsNone(last["before"])
+        self.assertEqual(len(inbox.inspect(network, self.root / "fresh")["items"]), 2)
+        marker, = home.rglob("*.seen")
+        marker.write_text("incomplete")
+        self.assertEqual(len(self.read()["items"]), 2)
+        with self.assertRaises(ValueError):
+            self.read(ack=old)
+        self.assertEqual(marker.read_text(), "incomplete")
+
+    def test_invalid_or_ambiguous_status_never_creates_a_marker(self):
+        task = self.run_as(self.first, self.body)["id"]
+        self.db.finish(self.start(task))
+        network, home = self.desks[self.first]
+        call = network.call
+        for field in ("request", "destination", "job_id", "pending", "finished", "machine", "generation", "duplicate"):
+            def malformed(name, message):
+                if field == "duplicate":
+                    return call("node-a", dict(message, target="node-a"))
+                reply = call(name, message)
+                if name == "node-a":
+                    target = reply["task"] if field in ("finished", "machine", "generation") else reply
+                    target[field] = True
+                return reply
+
+            with patch.object(network, "call", side_effect=malformed), self.assertRaises(ValueError, msg=field):
+                self.read(ack=task)
+        self.assertFalse(list(home.rglob("*.seen")))
 
     def test_drain_keeps_a_verified_publication_and_fences_a_cancelled_review(self):
         for cancel in (True, False):
@@ -154,7 +263,7 @@ class Inbox(unittest.TestCase):
             self.assertEqual([r["id"] for r in latest["items"]], tasks[-1:])
             token = latest["before"]
             self.assertTrue(token)
-            for kwargs in (dict(source=self.third), dict(target="node-a"), dict(project="sample")):
+            for kwargs in (dict(source=self.third), dict(target="node-a"), dict(project="sample"), dict(archived=True)):
                 with self.assertRaises(ValueError):
                     self.read(**kwargs, before=token)
             with patch.dict(self.members, {self.first: key()}), self.assertRaises(ValueError):
