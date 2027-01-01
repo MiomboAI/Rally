@@ -233,3 +233,27 @@ dd .text-btn{display:inline-flex;white-space:normal}
   #detail .id-line{margin:6px 0 10px}
   .search input{font-size:16px}
 }
+
+/* Session signals stay independent of running counts and terminal controls. */
+#signals{display:flex;gap:8px;flex-wrap:wrap;padding:0 22px 15px}
+.activity-filter{display:flex;align-items:center;gap:7px;min-height:33px;padding:5px 9px;border:1px solid var(--line);
+  border-radius:8px;font-size:12.5px;font-weight:500;color:var(--muted)}
+.activity-filter b{font-weight:600;color:var(--ink)}
+.activity-filter .icon{width:15px;height:15px}
+.activity-filter:hover{background:var(--subtle)}
+.activity-filter[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--tint)}
+.activity-filter.working .icon{color:var(--good)}
+.activity-filter.result_ready .icon{color:var(--accent)}
+.activity-filter:is(.waiting_for_input,.possibly_stalled) .icon{color:var(--warn)}
+.pill.result_ready,.exchange.result_ready{color:var(--accent);background:var(--tint)}
+.pill.waiting_for_input,.pill.possibly_stalled{color:var(--warn);background:var(--warn-bg)}
+.task-row .pill.idle,.detail-title .pill.idle{color:var(--muted);background:var(--subtle)}
+.exchange .inline{margin-top:8px;justify-content:space-between;background:var(--paper);border-radius:7px;padding:3px 6px 3px 10px}
+.exchange code{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
+@media(max-width:730px){
+  #signals{padding:0 15px 14px;gap:6px}
+  .activity-filter{font-size:12px;min-height:36px;gap:5px;padding:4px 7px}
+  .task-row .pill,.detail-title .pill{white-space:normal;line-height:1.25}
+  .task-row .pill .dot{flex:none}
+  .task-row .sub{font-size:11px}
+}

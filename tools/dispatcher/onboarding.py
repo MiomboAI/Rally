@@ -95,7 +95,7 @@ def publish(path, config, *, dry_run):
         os.close(fd)
 
 
-def initialize(config_path, *, peer, worker, dry_run=False, harness=None, pool=None,
+def initialize(config_path, *, peer, worker, dry_run=False, sender_only=False, harness=None, pool=None,
                meter=None, slots=None, max_mib=None, dedicated=False, active_login=False, recover_login=False):
     path = config_path.absolute()
     if os.path.lexists(path):
@@ -115,6 +115,8 @@ def initialize(config_path, *, peer, worker, dry_run=False, harness=None, pool=N
     members, local = roster(state, peer, worker)
     config = dict(members=members, workers=sorted(worker))
     if local in worker:
+        if sender_only:
+            raise ValueError("Enroll this private sender with --peer. Worker installs use the standard installer.")
         if dedicated or active_login:
             from . import collector
             if meter or harness != collector.HARNESS or (dedicated and active_login):

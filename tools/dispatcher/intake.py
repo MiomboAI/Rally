@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from . import handover, mailbox, orders, provider_wait, queue_reasons, shared_work
+from . import activity, handover, mailbox, orders, provider_wait, queue_reasons, shared_work
 
 PAGE = 20
 
@@ -91,12 +91,27 @@ def public_progress(why, state):
     return progress
 
 
-def view(store, *, task=None, before=None, include_finished=False):
-    """Project only public routing metadata. Never return jobs, prompts, errors or paths."""
+def view(store, *, task=None, before=None, include_finished=False, observations=None,
+         recipient=None, project=None, active_only=False, group_id=None):
+    """Project routing metadata. Only an authenticated inbox may request original order keys."""
     where, values = ["t.state!='moved'"], []
     if task:
         where.append("t.id=?")
         values.append(task)
+    elif group_id:
+        where.append("json_extract(t.job,'$.group')=?")
+        values.append(group_id)
+    elif recipient:
+        source, context, config = recipient
+        where.extend(["json_extract(t.job,'$.request_origin.source')=?",
+                      "coalesce(json_extract(t.job,'$.request_origin.confined'),'')=?",
+                      "t.state IN ('running','succeeded','failed','held')"])
+        values.extend((source, context))
+        if active_only:
+            where.append("t.state='running'")
+        if project:
+            where.append("json_extract(t.job,'$.project')=?")
+            values.append(project)
     elif not include_finished:
         where.append("""(t.state IN ('queued','running','held') OR d.run IS NOT NULL
                          OR (a.run IS NOT NULL AND a.finished IS NULL))""")
@@ -104,16 +119,28 @@ def view(store, *, task=None, before=None, include_finished=False):
         where.append("t.rowid < ?")
         values.append(before)
     clause = " WHERE " + " AND ".join(where) if where else ""
+    limit = orders.MAX_AGENTS if group_id else PAGE
     rows = store.rows("""SELECT t.rowid AS cursor,t.id,t.created,t.state,t.generation,t.job,t.why,
-                         a.machine,a.session,a.started,a.finished,d.run IS NOT NULL AS draining
+                         a.machine,a.session,a.started,a.finished,a.run,d.run IS NOT NULL AS draining,
+                         EXISTS(SELECT 1 FROM output o WHERE o.task=t.id AND o.run=a.run) AS review
                          FROM task t LEFT JOIN attempt a ON a.task=t.id AND a.generation=t.generation
                          LEFT JOIN draining d ON d.run=a.run""" + clause +
-                      " ORDER BY t.rowid DESC LIMIT ?", *values, PAGE + 1)
+                      " ORDER BY t.rowid DESC LIMIT ?", *values, limit + 1)
     tasks, groups = [], {}
-    for row in rows[:PAGE]:
+    for row in rows[:limit]:
         job = json.loads(row["job"])
         origin = job.get("request_origin", {})
-        progress = public_progress(json.loads(row["why"]), row["state"])
+        if recipient and not handover.original(store, config, job, source, context):
+            continue
+        why = json.loads(row["why"])
+        progress = public_progress(why, row["state"])
+        observation, revision = activity.describe(store, job, row, why.get("verification") or {}, observations)
+        if observation:
+            progress["activity"] = observation
+        if recipient:
+            progress["job_id"] = origin.get("request")
+            if revision:
+                progress["revision"] = revision
         if group := job.get("group"):
             if group not in groups:
                 groups[group] = handover.public(handover.current(store, job), store.clock())
@@ -152,19 +179,20 @@ def view(store, *, task=None, before=None, include_finished=False):
         count = store.rows("SELECT count(*) AS n FROM attempt WHERE task=?", task)[0]["n"]
         return dict(task=queue_reasons.progress(tasks[0]), attempts=list(reversed(attempts)), attempt_count=count)
     return dict(tasks=[queue_reasons.progress(task) for task in tasks],
-                before=rows[PAGE - 1]["cursor"] if len(rows) > PAGE else None)
+                before=rows[limit - 1]["cursor"] if len(rows) > limit else None)
 
 
-def work(store, work_id):
+def work(store, work_id, observations=None):
     """One compact read for all members, including terminal and cancelled tasks."""
     rows = store.rows("SELECT task FROM desk_order WHERE work_id=?", work_id)
     if not rows:
         return dict(error="no accepted order for this work ID on its worker")
     group = rows[0]["task"]
     job = store.get(group)["job"]
-    tasks = store.rows("""SELECT id,state,json_extract(job,'$.member') AS member FROM task
-                          WHERE json_extract(job,'$.group')=? ORDER BY rowid""", group)
-    if len(tasks) != job.get("agents", 1):
+    listing = view(store, group_id=group, observations=observations)
+    tasks = [{key: row[key] for key in ("id", "member", "state", "activity") if key in row}
+             for row in reversed(listing["tasks"])]
+    if listing["before"] or len(tasks) != job.get("agents", 1):
         return dict(error="incomplete shared task group")
     return dict(id=group, ids=[t["id"] for t in tasks], tasks=tasks, target=job["target"],
                 project=job["project"], source=job["request_origin"]["source"],
@@ -277,7 +305,7 @@ def withdraw(store, config, source, project, key):
                     notice="live sessions continue until exit, completed and held tasks are unchanged")
 
 
-def respond(store, config, source, project, key, item, **submission):
+def respond(store, config, source, project, key, item, *, observations=None, **submission):
     """Worker input cannot supply a job, worker identity, authority or launch command."""
     if source not in config["nodes"]:
         return dict(error="unknown request source")
@@ -289,10 +317,10 @@ def respond(store, config, source, project, key, item, **submission):
     if action == "list" and fields <= {"before", "all"} and type(body.get("all", False)) is bool:
         before = body.get("before")
         if before is None or type(before) is int and 0 < before < 2**63:
-            return view(store, before=before, include_finished=body.get("all", False))
+            return view(store, before=before, include_finished=body.get("all", False), observations=observations)
     elif (action == "status" and fields == {"task"} and isinstance(body["task"], str)
           and mailbox.KEY.fullmatch(body["task"])):
-        result = view(store, task=body["task"])
+        result = view(store, task=body["task"], observations=observations)
         if "task" in result:
             job = store.get(body["task"])["job"]
             origin = job.get("request_origin", {})

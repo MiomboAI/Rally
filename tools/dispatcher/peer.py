@@ -12,8 +12,8 @@ import time
 import traceback
 
 from . import (amend, client, collector, currency, desktop, glm, handover, intake, mailbox, mesh, meter, orders,
-               packets, preflight, provider_wait, record, queue_reasons, reassignment, rebalance, resources,
-               scope, setup_cli, shared_work, supervision, sync, wire, workload)
+               packets, preflight, provider_wait, record, queue_reasons, reassignment, rebalance, resource_diagnostics,
+               resources, scope, session_probe, setup_cli, shared_work, supervision, sync, wire, workload)
 from .engine import Engine
 from .routes import Routes
 from .placement import check_capabilities, load_blocker, occupied_sessions, pending_mib, pool_blocker, rank, session_limit
@@ -265,6 +265,8 @@ def snapshot(store, name, report, node, default_mib=1024):
                 current=sample.get("harness_versions", {}), latest=sample.get("harness_latest", {}),
                 updates=report.get("harness_updates", {}).get(name, {}),
                 **resources.drains(active), **resources.public_sample(sample))
+    if details := resource_diagnostics.describe(row, report.get("resource_window"), now=now):
+        row["diagnostics"] = details
     return dict(row, host_gate=resources.host_gate(row, now=now))
 
 
@@ -287,6 +289,7 @@ class Destination:
         self.inputs = threading.Lock()
         self.inventory_lock = threading.Lock()
         self.report = {}
+        self.observations = {}
         self.login_refresh = self.glm_refresh = None
         self.roster_path = None
         self.intake_config = dict(config, nodes={k: {} for k in config["members"]})
@@ -358,6 +361,13 @@ class Destination:
         store = Store(self.db)
         with closing(store.db):
             action = body.get("action")
+            if action == "inbox":
+                from . import inbox
+                try:
+                    result = inbox.page(store, self.config, source, project, body, self.observations)
+                except ValueError:
+                    result = dict(error="invalid inbox query")
+                return dict(result, request=key, destination=self.name)
             if action == "handoff":
                 try:
                     result = handover.apply(store, self.config, source, project, key, body)
@@ -373,7 +383,7 @@ class Destination:
                     if action == "work":
                         if body.keys() != {"action", "work_id"}:
                             raise ValueError("invalid shared work lookup")
-                        result = intake.work(store, body["work_id"])
+                        result = intake.work(store, body["work_id"], self.observations)
                         return dict(result, request=key, destination=self.name)
                 except ValueError as exc:
                     return dict(error=str(exc), request=key, destination=self.name)
@@ -489,6 +499,7 @@ class Destination:
                 report = self.glm_refresh.snapshot(report, self.name, timeout=4)
             item = dict(body=body, at=store.clock())
             result = intake.respond(store, self.intake_config, source, project, key, item,
+                                    observations=self.observations,
                                     check=lambda job: self.assess(store, job, report),
                                     automatic=transfer is not None or request.get("automatic") is True, transfer=transfer)
             if action in ("submit", "adopt") and "id" in result:
@@ -500,6 +511,7 @@ class Destination:
         store = Store(self.db)
         with closing(store.db):
             engine = Engine(store, self.routes, self.root)
+            window = resource_diagnostics.Window()
             next_check, maintenance = 0, {}
             while True:
                 self.wake.clear()
@@ -508,10 +520,24 @@ class Destination:
                         next_check = time.monotonic() + 60
                         maintenance = bundled_skill.maintain(Path.home(), self.roster_path,
                                                               self.config, self.receiver_revision)
-                    self.report = dict(engine.cycle(), maintenance=maintenance)
+                    report = dict(engine.cycle(), maintenance=maintenance)
+                    try:
+                        # Observe after grants, once per cycle even when no client is connected.
+                        row = snapshot(store, self.name, report, self.config["node"])
+                        report["resource_window"] = window.observe(row, store.clock())
+                    except session_probe.ERRORS:
+                        window = resource_diagnostics.Window()
+                    try:
+                        node = self.config["node"]
+                        self.observations = session_probe.observe(store, self.name, node["os"],
+                                                                  self.observations, node["ttl"])
+                    except session_probe.ERRORS:
+                        self.observations = {}
+                    self.report = report
                     scope.atomic(self.root / "latest.json", self.report)
                 except Exception:
                     traceback.print_exc()
+                    self.observations = {}
                     self.report = {"samples": {self.name: dict(error="worker cycle failed, see local service log")}}
                 self.wake.wait(self.config.get("interval", 15))
 

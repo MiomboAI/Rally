@@ -15,6 +15,7 @@ from . import mailbox, meter, scope
 from .placement import declared_pools, validate_requires
 from .rollout import validate_branch
 
+MAX_AGENTS = 256
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,95}")
 # Public correlations never confer ownership, change placement or require a
 # live parent. The parent may belong to a different, currently offline peer.
@@ -112,8 +113,8 @@ def validate(order):
         raise ValueError("resume needs its original target, worktree, branch, harness and model")
     if "mib" in order:
         scope.validate_mib(order["mib"])
-    if type(order.get("agents", 1)) is not int or not 1 <= order.get("agents", 1) <= 256:
-        raise ValueError("expected 1 to 256 agents per submission")
+    if type(order.get("agents", 1)) is not int or not 1 <= order.get("agents", 1) <= MAX_AGENTS:
+        raise ValueError(f"expected 1 to {MAX_AGENTS} agents per submission")
     if order.get("agents", 1) > 1 and ("worktree" in order or "resume_id" in order):
         raise ValueError("each agent needs an isolated workspace")
     if "input_digest" in order and (not isinstance(order["input_digest"], str)

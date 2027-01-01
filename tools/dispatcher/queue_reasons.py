@@ -5,7 +5,7 @@ diagnostics here, never in the scheduler. Unknown text conveys no capacity.
 """
 from __future__ import annotations
 
-from . import orders, provider_wait
+from . import activity, orders, provider_wait
 from .workspace import LINK_ONLY
 
 
@@ -88,6 +88,16 @@ def guidance(row, *, now=None):
         return dict(version=1, state=state, actor=actor, action=action, next=text, reason=reason)
 
     state = row.get("state")
+    signal = activity.public(row, now=now)
+    if signal.get("state") == "waiting_for_input":
+        return result("needs_action", "sender", "read_question",
+                      "The original sender can read and answer the coding question.")
+    if signal.get("state") == "result_ready":
+        return result("complete" if state == "succeeded" else "running", "sender", "read_result",
+                      "A verified result is available to the original sender.")
+    if signal.get("state") == "possibly_stalled":
+        return result("needs_action", "sender", "inspect_session",
+                      "Check the quiet session before taking action. It may still be working.")
     if state == "cancelled":
         return result("cancelled", "none", "none", "The order was cancelled.")
     if state == "succeeded":
@@ -169,7 +179,15 @@ def preview(row, reasons):
 
 def progress(row):
     """Report current blockers for the assigned worker, never stale alternatives."""
-    if not isinstance(row, dict) or row.get("state") not in TASK_STATES:
+    if not isinstance(row, dict):
+        return row
+    if "activity" in row:
+        summary = activity.public(row)
+        row = dict(row)
+        row.pop("activity")
+        if summary:
+            row["activity"] = summary
+    if row.get("state") not in TASK_STATES:
         return row
     if row["state"] not in ("queued", "held"):
         return dict(row, guidance=guidance(row))

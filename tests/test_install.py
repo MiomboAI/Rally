@@ -318,3 +318,152 @@ else:
                     path.unlink()
                 else:
                     path.write_bytes(original)
+
+
+class ManagedSender(unittest.TestCase):
+    setUp = InstallerTests.setUp
+    invoke = InstallerTests.invoke
+    git = InstallerTests.git
+    commit = InstallerTests.commit
+    install = InstallerTests.install
+
+    def root(self):
+        # A sibling outside the group-writable home, with shell metacharacters.
+        parent = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        root = parent / "desk's $HOME"
+        root.mkdir(mode=0o700)
+        self.home.chmod(0o770)
+        self.command.parent.mkdir(parents=True)
+        self.command.symlink_to(self.checkout / "tools/rally")
+        return root
+
+    def roster(self, root, **fields):
+        path = root / ".local/state/rally/config.json"
+        for directory in (root / ".local", root / ".local/state", path.parent):
+            directory.mkdir(mode=0o700, exist_ok=True)
+        config = {"members": {"desktop": "d1", "laptop": "d2"}, "workers": ["laptop"], "self": "desktop"}
+        path.write_text(json.dumps(dict(config, **fields)))
+        path.chmod(0o600)
+        return path
+
+    def test_shared_home_is_untouched_and_verification_uses_both_private_pins(self):
+        root = self.root()
+        args = ("--sender-root", root)
+        path = self.roster(root)
+        original = path.read_bytes()
+        shared = self.home / ".local/state/rally/requests"
+        shared.mkdir(parents=True)
+        (shared / "original").write_text("leave alone")
+        preview = self.install(*args, "--dry-run")
+        self.assertFalse((root / ".local/share").exists())
+        self.assertFalse((root / "bin").exists())
+        result = self.install(*args)
+        self.assertEqual(result["command"], preview["command"])
+        self.assertEqual(result["role"], "initiator-only")
+        self.assertEqual(result["roster"], str(path))
+        command = Path(result["command"])
+        self.assertEqual(command, root / "bin/rally")
+        self.assertEqual(command.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.invoke(command, "--version").stdout.strip(), self.revision)
+        report = json.loads(self.invoke(command, "verify", "--target", "desktop").stdout)
+        self.assertTrue(report["ready"])
+        self.assertEqual(report["machines"]["desktop"], dict(state="sender-verified", cli=self.revision))
+        self.assertEqual(self.install(*args)["previous"], self.revision)
+        self.assertEqual(self.home.stat().st_mode & 0o777, 0o770)
+        self.assertEqual(self.command.readlink(), self.checkout / "tools/rally")
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual((shared / "original").read_text(), "leave alone")
+        self.assertFalse((path.parent / "requests").exists())
+        self.assertFalse((path.parent / "peer.sqlite").exists())
+        self.assertIn("private sender roster", self.invoke(command, "--config", self.home / "alternate",
+                                                        "verify", "--target", "desktop", expected=1).stderr)
+        self.invoke(command, "upgrade", "--checkout", self.checkout, "--check")
+        record = root / ".local/share/rally-tools" / release.INSTALL_RECORD
+        record.write_text("{}")
+        self.assertIn("receipt", self.invoke(command, "--version", expected=1).stderr)
+        self.assertIn("receipt", self.install(*args, "--upgrade", expected=1)["error"])
+
+    def test_managed_upgrade_rollback_and_clean_start(self):
+        root = self.root()
+        args = ("--sender-root", root)
+        result = self.install(*args)
+        command = Path(result["command"])
+        original = command.stat().st_ino
+        self.assertEqual(result["next"], "rally init --help")
+        self.invoke(command, "init", "--help")
+        path = self.roster(root)
+        (self.checkout / "tools/test-marker").write_text("new")
+        newer = self.commit()
+        plan = json.loads(self.invoke(command, "upgrade", "--checkout", self.checkout).stdout)
+        self.invoke(command, "upgrade", "--checkout", self.checkout, "--apply", plan["plan"])
+        self.assertEqual(self.invoke(command, "--version").stdout.strip(), newer)
+        self.install(*args, "--rollback", self.revision)
+        self.assertEqual(self.invoke(command, "--version").stdout.strip(), self.revision)
+        self.assertEqual(command.stat().st_ino, original)
+        self.assertFalse((path.parent / "peer.sqlite").exists())
+        self.assertFalse((root / ".agents").exists())
+
+    def test_no_shared_redirected_or_confined_root_or_foreign_command(self):
+        root = self.root()
+        redirected = root.parent / "redirected"
+        redirected.symlink_to(root)
+        child = self.home / "private"
+        child.mkdir(mode=0o700)
+        for value in (redirected, child, root.parent / "missing", "relative", self.home):
+            self.install("--sender-root", value, expected=1)
+        self.assertEqual(list(root.iterdir()), [])
+        root.chmod(0o750)
+        self.assertIn("0700", self.install("--sender-root", root, expected=1)["error"])
+        root.chmod(0o700)
+        (root / "bin").mkdir(mode=0o700)
+        foreign = root / "bin/rally"
+        foreign.write_text("other program")
+        self.assertIn("unrelated", self.install("--sender-root", root, "--upgrade", expected=1)["error"])
+        self.assertEqual(foreign.read_text(), "other program")
+        self.assertFalse((root / ".local").exists())
+
+    def test_init_creates_private_sender_state_even_under_a_shared_umask(self):
+        self.addCleanup(os.umask, os.umask(0o002))
+        root = self.root()
+        command = self.install("--sender-root", root)["command"]
+        tool = self.home / "bin/tailscale"
+        state = dict(Self=dict(ID="d1", HostName="desktop"), Peer={"d2": dict(ID="d2", HostName="laptop")})
+        tool.write_text("#!/bin/sh\necho " + shlex.quote(json.dumps(state)) + "\n")
+        tool.chmod(0o700)
+        rejected = self.invoke(command, "init", "--worker", "desktop", "--peer", "laptop", expected=1)
+        self.assertIn("private sender", rejected.stderr)
+        self.assertFalse((root / ".local/state").exists())
+        accepted = self.invoke(command, "init", "--peer", "desktop", "--worker", "laptop")
+        self.assertEqual(json.loads(accepted.stdout)["role"], "initiator-only")
+        path = root / ".local/state/rally/config.json"
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        for directory in (root / ".local", root / ".local/state", path.parent):
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.invoke(command, "--version").stdout.strip(), self.revision)
+        path.parent.chmod(0o770)
+        self.assertIn("Shared write access", self.invoke(command, "--version", expected=1).stderr)
+        self.assertEqual(path.parent.stat().st_mode & 0o777, 0o770)
+
+    def test_roster_permissions_role_and_alias_revalidated_at_startup(self):
+        root = self.root()
+        args = ("--sender-root", root)
+        self.roster(root, node={})
+        self.assertIn("initiator-only", self.install(*args, expected=1)["error"])
+        path = self.roster(root)
+        command = self.install(*args)["command"]
+        path.chmod(0o660)
+        self.assertIn("private", self.invoke(command, "version", expected=1).stderr)
+        self.roster(root, workers=["desktop"])
+        self.assertIn("initiator-only", self.invoke(command, "--version", expected=1).stderr)
+        self.roster(root)
+        self.env["XDG_STATE_HOME"] = str(self.home / ".cache/rally-sandbox/sample/state")
+        self.assertIn("confined", self.invoke(command, "version", expected=1).stderr)
+        self.env.pop("XDG_STATE_HOME")
+        root.chmod(0o770)
+        self.assertIn("0700", self.invoke(command, "version", expected=1).stderr)
+        root.chmod(0o700)
+        alias = root / ".local/bin/rally"
+        target = alias.resolve()
+        alias.unlink()
+        alias.symlink_to(target)
+        self.assertIn("pin changed", self.invoke(command, "version", expected=1).stderr)

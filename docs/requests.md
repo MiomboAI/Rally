@@ -153,6 +153,36 @@ recent observations of the current blocker in Unix seconds. An unavailable
 checkout is checked after 15 seconds, doubling to a maximum of five
 minutes. Correcting that order makes it eligible for an immediate check.
 
+### Read session activity
+
+A task can stay `running` after it publishes a review or while it waits
+for input. Check `activity.state` in `rally status`, `list`, `work` or
+`job`. Version 1 reports these independent observations.
+
+| Observation | Evidence |
+| --- | --- |
+| `waiting_for_input` | An unanswered question in the current verified coding revision |
+| `result_ready` | A review or change set has been published for this attempt |
+| `working` | Recent terminal activity or measured workload CPU use |
+| `idle` | At least five minutes since the last signal |
+| `possibly_stalled` | At least one hour since the last signal |
+| `unknown` or absent | No reliable reading for this attempt, or no support on the worker |
+
+For a question or result, `guidance.actor` is `sender` and the action
+is `read_question` or `read_result`. Use the original `source` even if
+the order now has another `owner`. Use `inspect_session` as a prompt
+to check before acting. A redraw may produce activity and quiet work can
+still make progress. No observation changes a task, frees a slot or
+authorizes input, a retry or termination.
+
+The worker reads terminal metadata for a verified attempt without
+capturing terminal text. On Linux, at least 5% of one logical CPU over
+at least five seconds in that attempt’s supervised group also counts.
+For timed observations, `observed_at`, `last_activity_at` and `valid_until`
+are Unix seconds. `quiet_seconds` describes the interval at observation.
+Discard expired or cached readings. Probes expire within two minutes,
+so a lost connection cannot turn into a stall warning.
+
 ### How memory history affects placement
 
 Eligible Linux workers can include a `memory_history` summary for the same
@@ -273,6 +303,43 @@ rally submit \
   the receipt, task status or machine load. Check the reported blocker and
   fallback. Preserve the order while correcting the cause.
 
+## Check your inbox
+
+On the peer that submitted the order, run the following in the same
+project context. The inbox queries workers directly. Opening it never
+retries delivery, attaches a terminal, reads a review into the response
+or marks anything as read.
+
+```sh
+rally inbox --human
+rally inbox --active --human
+rally inbox --project sample --target node-a --human
+```
+
+The first command includes finished work. `--active` limits the view to
+sessions still running. Use a row’s next command to open a published
+review, inspect the latest coding changes or read a question. After a
+handoff, only the original sender can do this. For captured changes,
+keep that sender's private acceptance record. If the command includes
+`--revision`, use the same value with `rally answer` and pass the answer
+with `--answer-stdin`. An answered question disappears from the index.
+A new revision supersedes the previous one there.
+
+JSON version 1 returns `items`, `sender`, `unavailable`, `before` and
+`ready`. An item includes its worker, task ID, original job ID, project,
+generation, state, creation time and topic. No prompt, answer, review,
+diff or resume identifier is included. A page puts questions and results
+first, followed by suspected stalls, held, failed and completed work.
+Use `--before "$before"` with the same options until the cursor is null,
+even on a page with no items. A cursor is a position in each worker's
+history, independent of inbox access. Start again at the first page to
+see newer changes.
+
+Exit 1 or a nonempty `unavailable` means the view may be incomplete.
+Retry that page when missing workers return. Older receivers may need
+an upgrade. Check the order on its sender with `rally job` if the
+worker has yet to confirm delivery.
+
 ## Follow one job from the sender
 
 The request ID printed before delivery is the permanent job ID.
@@ -287,10 +354,12 @@ rally job "$request_id" --member 2 --output second-review.md
 ```
 
 The first two calls only observe. The last creates a new private file after
-verifying the completed review. Omit `--member` for a single review.
+verifying the published review. Omit `--member` for a single review.
+A single lookup can save a ready review before the session ends.
+`--follow` still waits for every member to finish.
 For a coding order with change capture, `rally job "$request_id" --changes`
-returns private JSON for the verified attempt, including an outstanding
-question or a frozen change set. Plain status omits the returned content.
+returns private JSON for the current revision of the verified attempt,
+including an outstanding question or a frozen change set. Plain status omits the returned content.
 
 Job JSON version 1 includes `delivery`. An `accepted` job reports
 `history`, `destination`, the ordered `ids`, confirmed `tasks` and a list

@@ -49,6 +49,10 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(evidence["desks"]["tasks"], 1)
         self.assertTrue(evidence["desks"]["ownership_transferred"])
         self.assertTrue(evidence["desks"]["original_source_preserved"])
+        self.assertTrue(evidence["sender_inbox"]["private_to_sender"])
+        self.assertTrue(evidence["sender_inbox"]["partial_reported"])
+        self.assertEqual(evidence["resource_signals"]["probes"], 3)
+        self.assertTrue(evidence["resource_signals"]["admission_unchanged"])
         rollback = evidence["rollback"]
         self.assertEqual(rollback["starts"], 2)
         self.assertTrue(rollback["pending_at_pause"])

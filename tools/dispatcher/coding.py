@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import subprocess
 
 from . import change_set, feedback, handover, mailbox, scope
@@ -148,6 +149,41 @@ def _answered(run, row):
     return True
 
 
+def _unanswered(job, attempt):
+    current = question(job, attempt)
+    return None if _answered(attempt["run"], current) else current
+
+
+def _eligible(job, state, proof):
+    return (state in ("running", "succeeded") and job.get("capture_changes") is True
+            and job.get("scope") == "worktree" and proof.get("confined") is True
+            and proof.get("execution") == "supervised process" and proof.get("scope") == "worktree")
+
+
+def indicator(store, job, row, proof):
+    """Return only the latest publication kind. Never load a diff, image or answer into a listing."""
+    if not _eligible(job, row["state"], proof):
+        return None, None
+    run = row["run"]
+    attempt = dict(task=row["id"], machine=row["machine"], run=run, generation=row["generation"])
+    try:
+        revision = feedback.latest(store, run)
+        attempt["revision"] = revision
+        if revision == feedback.FIRST:
+            table, values = "coding_result WHERE run=?", (run,)
+        else:
+            table, values = "coding_revision WHERE run=? AND revision=?", (run, revision)
+        publication = store.rows("""SELECT json_type(value,'$.changes') AS changes
+                                    FROM """ + table + " AND value IS NOT NULL", *values)
+        if publication:
+            return ("changes" if publication[0]["changes"] == "object" else None), revision
+        if row["state"] == "running" and store.current(attempt) and _unanswered(job, attempt):
+            return "question", revision
+    except (sqlite3.Error, *ERRORS):
+        pass  # A partial report cannot establish a question or a result.
+    return None, None
+
+
 def _answer(job, attempt, body):
     current = question(job, attempt)
     if (not current or current["id"] != body["question"] or current["digest"] != body["digest"]
@@ -198,10 +234,7 @@ def respond(store, worker, source, project, body, node=None, *, config=None):
             job = row["job"]
             proof = row["why"].get("verification") or {}
             if (not handover.original(store, config or {}, job, source, project)
-                    or row["state"] not in ("running", "succeeded") or row["generation"] != body["generation"]
-                    or job.get("capture_changes") is not True or job["scope"] != "worktree"
-                    or proof.get("confined") is not True or proof.get("execution") != "supervised process"
-                    or proof.get("scope") != "worktree"):
+                    or row["generation"] != body["generation"] or not _eligible(job, row["state"], proof)):
                 raise ValueError("unconfirmed coding order")
             attempt = store.history(task)[-1]
             if attempt["machine"] != worker or attempt["generation"] != row["generation"]:
@@ -216,7 +249,10 @@ def respond(store, worker, source, project, body, node=None, *, config=None):
                 return dict(result, accepted=accepted)
             attempt = dict(attempt, revision=revision)
             frozen = feedback.frozen(store, run, revision)
-            latest = revision == feedback.latest(store, run)
+            current = feedback.latest(store, run)
+            latest = revision == current
+            if not latest:
+                result["latest_revision"] = current
             if body["action"] == "answer":
                 if frozen or not latest or not store.current(attempt):
                     raise ValueError("attempt closed")
@@ -227,8 +263,7 @@ def respond(store, worker, source, project, body, node=None, *, config=None):
                 return dict(result, waiting=waiting, latest=latest, **frozen)
             if not store.current(attempt):
                 return dict(result, unavailable=True)
-            current = question(job, attempt)
-            return dict(result, question=None if _answered(run, current) else current)
+            return dict(result, question=_unanswered(job, attempt))
     except ERRORS:
         return dict(error="no current coding exchange for this origin and attempt")
 

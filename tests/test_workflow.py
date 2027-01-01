@@ -12,7 +12,7 @@ from unittest.mock import patch
 import uuid
 
 from tests import test_coding
-from tools.dispatcher import change_set, feedback, orders, packets, peer, workflow, worktree_git, workspace
+from tools.dispatcher import change_set, feedback, inbox, jobs, orders, packets, peer, workflow, worktree_git, workspace
 
 
 class WorkflowTests(unittest.TestCase):
@@ -248,16 +248,30 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(self.dispatch()["steps"][0]["can_continue"])
         folder = Path(message["directory"])
         (folder / "question.json").write_text(json.dumps(dict(id="f"*32, question="Use short labels?")))
+        def sender_items():
+            return inbox.page(self.store, self.worker.config, "node-b", "", {"action": "inbox"}, {})["items"]
+
+        item, = sender_items()
+        self.assertEqual((item["topic"], item["revision"]), ("question", flow))
+        self.assertIn("--revision " + flow, inbox.command(dict(item, worker="node-a")))
+        self.assertNotIn("Use short labels?", str(item))
+        job = jobs.inspect(self.network, self.sender, item["job_id"])
+        jobs._retrieve(self.network, self.sender, job, None, None, True)
+        self.assertEqual(job["coding"]["revision"], flow)
+        self.assertEqual(job["coding"]["question"]["question"], "Use short labels?")
         question = self.dispatch(flow=flow)["steps"][0]["question"]
         answer = dict(worker="node-a", task=current["task"], generation=1, question=question["id"],
                       digest=question["digest"], answer="Yes")
         self.dispatch("answer", flow=flow, step="edit", payload=answer)
+        self.assertEqual(sender_items(), [])
         (self.work / "after.txt").write_text("shorter\n")
         self.run_git("commit", "-qam", "second commit")
         head = self.run_git("rev-parse", "HEAD")
         (folder / "ready.json").write_text(json.dumps(dict(head=head, summary="Second commit")))
         self.freeze(False)
         self.store.finish(self.attempt)
+        item, = sender_items()
+        self.assertEqual((item["topic"], item["revision"]), ("changes", flow))
         second = self.dispatch(flow=flow)["steps"][0]
         self.assertTrue(second["can_continue"])
         self.assertNotEqual(first["digest"], second["digest"])

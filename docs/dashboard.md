@@ -149,6 +149,26 @@ the dashboard, which checks the workers.
   and saved-session identifiers. A live terminal can show private text
   printed by the harness. Keep its contents and any copies private.
 
+### Find a question, result or quiet session
+
+Use the activity buttons above the task table. Select one again to
+clear it. **Running tasks** still includes sessions with an open question
+or a published review. **All** adds the history loaded so far.
+
+- **Waiting for input** points to an unanswered coding question. Open
+  the task and use `rally inbox --human` on the original sending peer.
+- **Result ready** identifies a published review or set of changes.
+  The copy button gives you the command to run on the original sender.
+  The dashboard never loads the private answer or artifact into the table.
+- **Recent activity** means the worker saw terminal activity or measured
+  workload CPU. **Idle** starts after five quiet minutes. **Possibly
+  stalled** appears after an hour. Open the task to see the time and type
+  of the last signal. A quiet task still owns its slot.
+
+[Activity readings](requests.md#read-session-activity) have a short
+lifetime. An offline worker cannot produce a new warning. A terminal
+still requires its own current identity and access checks.
+
 ## Diagnose a queued task
 
 Open **Tasks** and filter by **Queued** to see every queued task.
@@ -190,6 +210,12 @@ Open **Machines** and select that worker.
   alone does not block a task. An **Other Pi pool** warning refers to
   a different provider on that machine. Check the requested model's
   own availability in its subscription details.
+
+**Resource diagnostics** explains each observed host limit, including
+load against its ceiling, occupied slots and remaining memory. A signal
+seen across three spaced probes gets a separate note. CPU utilization
+and stall percentages are advisory. Use [worker capacity](resources.md#read-a-workers-capacity)
+to check a budget against the current measurements.
 
 **Resource history** uses fresh worker probes from active dashboard
 refreshes. The dashboard server keeps the latest 120 distinct samples

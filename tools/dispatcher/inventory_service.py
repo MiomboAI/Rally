@@ -30,15 +30,22 @@ def read(home, node, sample):
 
 def respond(peer, source, key, body, project):
     envelope = dict(request=key, destination=peer.name)
-    if project or source not in peer.config.get("inventory_hosts", []):
-        return dict(envelope, inventory_error="This worker has not enabled inventory for this dashboard.")
+    # Device membership is checked by the receiver. Only this exact read
+    # may pass via verify_hosts, including when new operations are added.
+    verify = body == {"action": "inventory", "verify": 1} and type(body["verify"]) is int
+    readers = peer.config.get("verify_hosts", [])
+    allowed = verify and isinstance(readers, list) and source in readers
+    if project or not (allowed or source in peer.config.get("inventory_hosts", [])):
+        message = ("This worker has not enabled verification for this peer." if verify else
+                   "This worker has not enabled inventory for this dashboard.")
+        return dict(envelope, inventory_error=message)
     home = Path.home()
     node = peer.config["node"]
     with peer.inventory_lock:
         if body == {"action": "inventory", "pressure": 1}:
             from . import pressure
             return dict(envelope, workloads=pressure.snapshot(peer))
-        if body == {"action": "inventory", "verify": 1}:
+        if verify:
             from . import verify_local
             sample = peer.report.get("samples", {}).get(peer.name, {})
             data = verify_local.inspect(home, peer.config, peer.receiver_revision, sample)

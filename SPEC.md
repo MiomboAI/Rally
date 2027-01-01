@@ -145,7 +145,9 @@ its own tasks. Fleet views must identify incomplete coverage.
 | --- | --- |
 | Load | All peers and their roles, worker capacity, occupancy, queue depth and blockers |
 | List | Task IDs, origin, desk owner, destination, project, state and progress across workers |
-| Work | All task IDs, states, source, desk owner and latest handoff for a shared order |
+| Work | All task IDs, states, activity when available, source, desk owner and latest handoff for a shared order |
+| Inbox | Origin-scoped index of questions, publications, quiet-session warnings and outcomes, with coverage gaps |
+| Verify | Registered release, worker checks and explicit coverage of the selected target, workers or full roster |
 | Status | One task's attempts, requested settings, execution evidence, blockers and retry progress |
 | Receipt | The initiating peer's saved order outcome or same-key recovery |
 | Result | Verified private output for the originating machine and project context |
@@ -160,6 +162,23 @@ shared metadata. They grant no authority and introduce no additional role.
 Keep credentials on their home machine. Exclude task briefs, input files,
 private outputs and resume identifiers from shared status. Keep operational
 state and evidence in private storage.
+
+Report session activity separately from durable state. Only the verified
+current attempt can publish an activity observation. Expose the existence
+of a question or result without its contents. Keep private retrieval with
+the submitting peer and project context after any transfer of management.
+Reading an inbox must never advance an order or retry delivery.
+
+A quiet session can be busy. Expire observations, identify their source
+and never infer exit or free capacity from silence. Distinguish an
+immediate load, memory or session refusal from advisory pressure over
+successive worker probes. No history or inbox entry authorizes a launch.
+
+Verification-only peers may request release evidence without gaining
+inventory administration or terminal access. A worker-only check makes
+no claim about sender pins. A sender-only peer checks its own installed
+CLI. Keep managed sender installations on protected physical paths
+without weakening the pin checks for shared homes.
 
 ### Optional task terminals
 

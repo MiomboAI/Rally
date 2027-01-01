@@ -20,6 +20,7 @@ rally submit --project sample --target node-a --scope read-only \
   --task "Review the deployment instructions for missing steps."
 rally list
 rally status "$task_id"
+rally inbox --human
 rally wait "$task_id" --timeout 300
 ```
 
@@ -56,6 +57,12 @@ rally wait "$task_id" --timeout 300
   and `--parent-task TASK_ID`. Use `rally list --workflow ID --all`
   to include finished work. Follow the returned `before` cursor with
   `--before` until it is null. Check `unavailable` for missing workers.
+- The sender inbox indexes questions and results without opening them.
+  Check `unavailable` before describing coverage. Read `activity` beside
+  `state`. A quiet session can still be working and keeps its slot.
+- Check current host limits with `rally load --human`. Review `diagnostics`
+  for sustained pressure. On an authorized peer, `rally verify --workers`
+  checks receiver releases. Check sender-only CLIs on their own devices.
 - Preserve existing work and sessions during administration. Interact with a running task
   only through explicit operator actions on a verified current attempt
   on a supported worker. Use Rally for fleet launches. Keep credentials

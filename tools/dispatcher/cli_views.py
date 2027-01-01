@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from . import provider_wait, queue_reasons
+from . import activity, provider_wait, queue_reasons, resource_diagnostics
 from .resources import host_gate, public_drains, public_quota, public_sample
 
 
@@ -36,6 +36,9 @@ def _table(headings, rows):
 
 def _phase(task):
     phase = task.get("phase") or task.get("state")
+    signal = activity.public(task)
+    if signal and signal["state"] != "unknown":
+        phase = f"{phase} · {activity.LABELS[signal['state']]}"
     return _text(phase) + (" (draining)" if task.get("draining") else "")
 
 
@@ -82,7 +85,7 @@ def _reset(at):
 
 
 def _load(reply):
-    rows, warnings, quotas, pressure = [], [], [], []
+    rows, warnings, quotas, pressure, signals = [], [], [], [], []
     for name, machine in sorted(reply["machines"].items()):
         state = machine.get("state")
         maintenance = machine.get("maintenance")
@@ -100,6 +103,9 @@ def _load(reply):
             blocker = ", ".join(dict.fromkeys(str(p["blocker"]) for p in pools))
         drains = public_drains(machine, "active") if slots and not machine.get("stale_at") else {}
         gate = host_gate(machine)
+        readings = resource_diagnostics.describe(machine, machine.get("diagnostics"))
+        for line in resource_diagnostics.explain(machine, readings):
+            signals.append((name, line))
         detail = gate["state"]
         if gate["reason_codes"]:
             detail += " (" + ", ".join(c.replace("_", " ") for c in gate["reason_codes"]) + ")"
@@ -140,6 +146,8 @@ def _load(reply):
                                weekly, _reset(quota.get("weekly_resets_at"))))
     headers = ("MACHINE", "ACTIVITY", "HOST GATE", "USED/TOTAL", "RESERVED", "DRAINING", "QUEUED", "SPARE MiB", "BLOCKER")
     lines = _table(headers, rows) + list(dict.fromkeys(warnings))
+    if signals:
+        lines.extend(["", *_table(("MACHINE", "RESOURCE DIAGNOSTICS"), signals)])
     if pressure:
         lines.extend(["", "Load gate today and under a proposed sustained-load rule"])
         lines.extend(_table(("MACHINE", "LOAD/LIMIT", "CURRENT", "PROPOSED", "CPU STALL %", "RAM STALL %"), pressure))
@@ -204,6 +212,11 @@ def _details(task):
         ("Version", verification.get("version")), ("Confined", verification.get("confined")),
         ("Blocker", _blocker(task)), ("Fallback", task.get("fallback")),
     ]
+    if signal := activity.public(task):
+        values.append(("Activity", activity.LABELS[signal["state"]]))
+        if at := _reset(signal.get("last_activity_at")):
+            values += [("Evidence", "Workload CPU" if signal["signal"] == "cpu" else "Terminal update"),
+                       ("Last active", at + " UTC")]
     if type(task.get("agents")) is int and task["agents"] > 1:
         values.extend([("Group", task.get("group")), ("Member", f"{task.get('member')} of {task['agents']}")])
     hint = task.get("guidance") if task.get("state") in queue_reasons.TASK_STATES else None
@@ -211,6 +224,8 @@ def _details(task):
         actor = {"rally": "Rally", "worker_owner": "Worker owner", "sender": "Sender"}[hint["actor"]]
         if hint["actor"] == "sender" and task.get("owner") and task["owner"] != task.get("source"):
             actor = "Desk owner"
+        if hint["action"] in ("read_question", "read_result"):
+            actor = "Original sender"
         values += [("Status", hint["state"].replace("_", " ")), ("Who", actor), ("Next", hint["next"])]
     if task.get("draining") is True:
         values.append(("Capacity", "Slot held until the worker confirms exit."))
@@ -268,7 +283,9 @@ def render(action, reply):
         lines = _listing(reply)
     elif action == "work":
         lines = ["Worker      " + _text(reply["target"]), "Source      " + _text(reply["source"]), *_desk(reply)]
-        lines += _table(("MEMBER", "TASK ID", "STATE"), [(t["member"], t["id"], t["state"]) for t in reply["tasks"]])
+        rows = [(t["member"], t["id"], t["state"], activity.LABELS.get((t.get("activity") or {}).get("state")))
+                for t in reply["tasks"]]
+        lines += _table(("MEMBER", "TASK ID", "STATE", "ACTIVITY"), rows)
     elif action == "handoff":
         if reply.get("pending"):
             lines = [_text(reply["blocker"]), _text(reply["fallback"])]

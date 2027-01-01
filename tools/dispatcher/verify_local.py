@@ -53,6 +53,33 @@ def cli_revision(home):
     return None
 
 
+def sender_revision(home):
+    """A checkout, redirected alias or shared command path cannot attest to a sender pin."""
+    if __package__.startswith("tools."):
+        from .. import install, release
+    else:
+        import install, release
+    try:
+        public = home / ".local/bin/rally"
+        base = home / ".local/share/rally-tools"
+        releases, private = base / "releases", base / "bin/rally"
+        if home.resolve(strict=True) != home:
+            return None
+        for directory in (home, home / ".local", public.parent):
+            install.directory(directory)
+        if public.is_symlink():
+            pin = install.existing(public, releases, alias_for=private)
+            if pin == private:
+                install.directory(private.parent)
+                pin = install.existing(private, releases)
+                release.verify_record(base / release.INSTALL_RECORD)
+            if not pin or pin != public.resolve(strict=True):
+                return None
+        return cli_revision(home)
+    except ERRORS:
+        return None
+
+
 def marker(home, directory):
     with sync_local.directory(home, directory) as fd:
         handle = os.open("SKILL.md", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd)

@@ -22,7 +22,7 @@ def arguments(sub, seconds):
     cmd.add_argument("--interval", type=seconds, default=2, help="seconds between observations (default 2)")
     result = cmd.add_mutually_exclusive_group()
     result.add_argument("--output", type=Path, metavar="NEW_FILE",
-                        help="save a completed, verified review in a new private file")
+                        help="save a published, verified review in a new private file")
     result.add_argument("--changes", action="store_true", help="read a coding result or question as JSON")
     cmd.add_argument("--member", type=int, metavar="N", help="which review to save with --output (starts at 1)")
 
@@ -170,10 +170,18 @@ def _retrieve(network, home, job, member, path, changes):
         from . import coding
         if task.get("capture_changes") is not True or task["state"] not in ("running", "succeeded"):
             raise ValueError("no current coding result or question")
-        reply = coding.send(network, home, uuid.uuid4().hex, dict(action="changes", task=identity,
-                            order=key, target=job["destination"], generation=task["generation"]))
+        query = dict(action="changes", task=identity, order=key, target=job["destination"],
+                     generation=task["generation"])
+        reply = coding.send(network, home, uuid.uuid4().hex, query)
+        if revision := reply.get("latest_revision"):
+            # Direct changes reads stay revision-specific. The job view follows
+            # the current round, even when the initial result is still frozen.
+            reply = coding.send(network, home, uuid.uuid4().hex, dict(query, revision=revision))
+        if reply.get("latest_revision") or reply.get("latest") is False:
+            raise ValueError("The coding revision changed. Check the sender inbox again.")
     else:
-        if task["state"] != "succeeded" or (task.get("verification") or {}).get("confined") is not True:
+        ready = task["state"] == "running" and (task.get("activity") or {}).get("signal") == "review"
+        if not (ready or task["state"] == "succeeded") or (task.get("verification") or {}).get("confined") is not True:
             raise ValueError("no completed verified review for this member")
         reply = _query(network, home, job, identity, "result")
     current = _route(network, home, key)
