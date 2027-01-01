@@ -134,6 +134,10 @@ the dashboard, which checks the workers.
   worker may still be running jobs. Its last known load appears in
   machine details and never counts toward current capacity.
 - Follow active tasks and inspect the next retry time in task details.
+- Open a task to see **Sent from**, **Desk owner** and the latest handoff.
+  Search by work ID or peer name. Use the [peer CLI](orchestration.md#hand-off-management)
+  to offer, accept or revoke a handoff. Dashboard access does not grant
+  management of an order.
   Select **All** to include completed tasks, then **Load older** to fetch
   earlier batches. Automatic refresh polls active work only. Use
   `tools/rally status "$task_id"` for detailed execution evidence.

@@ -108,6 +108,15 @@ class DashboardHTTP(unittest.TestCase):
         self.assertEqual(self.request("/api/all", marker="1", **{"X-Rally-Task": "bad"})[0], 400)
         self.assertEqual(self.request("/api/all", marker="1", **headers, **{"X-Rally-Before": "x"})[0], 400)
 
+    def test_desk_summary_omits_offer_ids_and_device_bindings(self):
+        row = dict(source="node-a", owner="node-b", origin_device="private",
+                   handoff=dict(sender="node-a", recipient="node-b", state="accepted", id="private",
+                                sender_device="private", recipient_device="private"))
+        shown = dashboard.public_task(row)
+        self.assertEqual(shown["owner"], row["owner"])
+        self.assertEqual(shown["handoff"]["state"], "accepted")
+        self.assertNotIn("private", json.dumps(shown))
+
     def test_browser_requests_are_local_read_only_and_explicit(self):
         for path in ("/api/active", "/api/all"):
             for args in ({}, {"marker": "0"}, {"marker": "1", "Host": "example.invalid"},

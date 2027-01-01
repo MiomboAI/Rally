@@ -216,6 +216,7 @@ function options() {
 }
 function matches(t) {
   const query = [t.id,t.kind,t.project,t.harness,t.harness_label,t.model,t.source,t.workflow,t.orchestrator,
+    t.owner,t.work_id,t.handoff?.recipient,t.handoff?.state,
     t.group,t.parent_task,workerOf(t),t.state,titleCase(phase(t)),waitReason(t),t.fallback,guidance(t)?.next].join(" ").toLowerCase();
   return (!filters.worker || workerOf(t)===filters.worker) &&
     (!filters.workflow || t.workflow===filters.workflow) &&
@@ -266,7 +267,8 @@ function issue(row) {
   const reason = waitReason(row);
   const hint = !row.stale_at && guidance(row);
   if (hint && hint.actor!=="none") {
-    const owner = {sender:"Sender",worker_owner:"Worker owner",rally:"Rally"}[hint.actor];
+    const sender = row.owner && row.owner!==row.source ? "Desk owner" : "Sender";
+    const owner = {sender,worker_owner:"Worker owner",rally:"Rally"}[hint.actor];
     const reset = row.provider_wait?.reset_at;
     return `<div class="notice reason"><strong>${esc(owner)}</strong> · ${esc(hint.next)}
       ${reason ? `<p>${esc(reason)}</p>` : ""}
@@ -298,7 +300,10 @@ function taskDetails(t) {
     ${issue(t)}
     ${rejected.length ? section("Other placement blockers",rejected) : ""}
     ${section("Placement",[["State",t.state],["Worker",workerOf(t)],["Automatic placement",bool(t.automatic)],
-      ["Moved from",t.moved_from],["Corrections",t.revisions||null],["Source",t.source],["Orchestrator",t.orchestrator],
+      ["Moved from",t.moved_from],["Corrections",t.revisions||null],["Sent from",t.source],["Desk owner",t.owner||t.source],
+      ["Handoff",t.handoff ? t.handoff.sender+" → "+t.handoff.recipient+" · "+titleCase(t.handoff.state) : null],
+      ["Offer expires",t.handoff?.state==="pending" ? stamp(t.handoff.expires_at) : null],
+      ["Work ID",t.work_id],["Orchestrator",t.orchestrator],
       ["Workflow",t.workflow],["Parent task",parent],["Agent group",t.group!==t.id || t.member>1 ? t.group:null],
       ["Scope",t.scope],["Memory budget",mib(t.mib)],["Attempt",t.generation||"Awaiting placement"]])}
     ${t.workflow?`<button class="text-btn drawer-section" data-flow="${esc(t.workflow)}">See workflow tasks ${icon("right")}</button>`:""}

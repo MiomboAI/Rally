@@ -9,7 +9,8 @@ import os
 import stat
 import time
 
-from . import amend, cancel, mailbox, mesh, orders, packets, preflight, queue_reasons, rebalance, receipt_history
+from . import (amend, cancel, handover, mailbox, mesh, orders, packets, preflight, queue_reasons,
+               rebalance, receipt_history, shared_work)
 from .preflight import _budget, placement
 from .resources import host_gate
 
@@ -85,6 +86,11 @@ def live(network, home, request):
         # Match labels locally so that older workers only see their own integer cursor.
         body = dict(request["body"])
         filters = orders.lineage({k: body.pop(k) for k in ("workflow", "orchestrator") if k in body})
+        if "owner" in body:
+            owner = body.pop("owner")
+            if not isinstance(owner, str) or not mailbox.SLUG.fullmatch(owner):
+                raise ValueError("expected a desk peer name for --owner")
+            filters["owner"] = owner
         if "before" in body:
             if not body.get("all"):
                 raise ValueError("--before requires list --all")
@@ -105,7 +111,8 @@ def live(network, home, request):
     if action == "list":
         # Workers may still be running a revision without reason codes.
         tasks = [queue_reasons.progress(task) for r in reports.values() for task in r.get("tasks", [])
-                 if all(task.get(k) == value for k, value in filters.items())]
+                 if all(task.get(k, task.get("source") if k == "owner" else None) == value
+                        for k, value in filters.items())]
         before = None
         more = {name: r["before"] for name, r in reports.items() if r.get("before")}
         if body.get("all") and more:
@@ -137,7 +144,13 @@ def send(network, home, key, body, *, batch=None):
         raise ValueError("expected a stable 32-character lowercase hex request ID")
     project = mailbox.local_project(home)
     if body is not None and body["action"] == "preflight":
+        if body.get("share"):
+            return shared_work.preview(network, home, key, orders.body(body))
         return preflight.inspect(network, home, key, orders.body(body))
+    if body is not None and body["action"] == "work":
+        return shared_work.lookup(network, key, project, body.get("work_id"))
+    if body is not None and body["action"] == "handoff":
+        return handover.send(network, key, project, body)
     if body is not None and body["action"] == "amend":
         return amend.send(network, key, project, body)
     if body is not None and body["action"] in ("changes", "answer"):
@@ -149,6 +162,8 @@ def send(network, home, key, body, *, batch=None):
         return cancel.task(network, key, project, body["task"])
     if body is not None and body["action"] != "submit":
         return live(network, home, dict(request=key, project=project, body=body))
+    if body is not None and "work_id" in body:
+        body = shared_work.pin(network, body)
     with mailbox.directory(home, project, create=True) as fd:
         try:
             saved, intent = _saved(fd, key)
@@ -280,6 +295,10 @@ def send(network, home, key, body, *, batch=None):
             return dict(result, request=key, target=target, error=result.get("error", "invalid receipt"))
         if "id" not in result and "error" not in result:
             raise ValueError("missing task ID from destination")
+        if ("work_id" in original and "error" not in result and
+                (result.get("work_id") != original["work_id"] or result.get("source") not in network.members)):
+            return dict(request=key, target=target, pending=True, blocker="unconfirmed shared work receipt",
+                        fallback="use rally work with the same ID to check the original worker")
         if message.get("automatic"):
             rebalance.track(fd, key, result)
         try:
@@ -316,4 +335,4 @@ def pending(home):
         if suffix in ("order", "intent") and mailbox.KEY.fullmatch(key):
             keys.add(key)
     return sorted(k for k in keys if k + ".withdrawn" not in names
-                  and (k + ".accepted" not in names or k + ".withdraw" in names))
+                  and (k + ".accepted" not in names or k + ".withdraw" in names and k + ".denied" not in names))

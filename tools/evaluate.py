@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import uuid
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -229,11 +230,53 @@ def quota_windows(root):
     return dict(distinct_windows=True, expired_hidden=True, ambiguous_hidden=True)
 
 
+def desks(root):
+    """Two independent senders converge on one order, then transfer management."""
+    from tools.dispatcher import client, mesh, peer
+    config, samples = deployment(root)
+    write_meter(config)
+    config.update(node=config["nodes"]["node-a"], workers=["node-a"],
+                  members={"node-a": "local", "laptop-a": "first", "laptop-b": "second"})
+    with patch.object(peer.setup_cli, "version", return_value="local"):
+        worker = peer.Destination(config, "node-a", root, object())
+    sample = samples["node-a"]
+    sample["pools"] = {"pool-a": sample["pool"]}
+    worker.report = dict(samples={"node-a": sample})
+
+    def send(source, action, **fields):
+        home = root / source
+        home.mkdir(exist_ok=True)
+        network = mesh.Mesh(config)
+        network.name = source
+        network.call = lambda _, message: worker.accept(source, message)
+        return client.send(network, home, uuid.uuid4().hex, dict(action=action, **fields))
+
+    options = dict(project="sample", scope="read-only", harness=sample["pool"]["harness"], model="sample")
+    with patch.object(peer, "checkout_problem", return_value=None):
+        work = send("laptop-a", "preflight", share=True, **options)["work_id"]
+        order = dict(options, task="Private review", work_id=work)
+        first = send("laptop-a", "submit", **order)
+        again = send("laptop-b", "submit", **order)
+    task = first["id"]
+    require(again.get("reused") and again["ids"] == [task], "second desk did not recover the group")
+    offer = send("laptop-a", "handoff", task=task, to="laptop-b")["handoff"]["id"]
+    send("laptop-b", "handoff", task=task, accept=offer)
+    visible = send("laptop-b", "work", work_id=work)
+    require(visible["owner"] == "laptop-b" and visible["source"] == "laptop-a" and "Private" not in str(visible),
+            "handoff lost the original source or exposed private work")
+    require("error" in send("laptop-a", "cancel", task=task), "earlier owner retained control")
+    require(send("laptop-b", "cancel", task=task).get("cancelled"), "new owner cannot manage work")
+    store = Store(worker.db)
+    with closing(store.db):
+        require(store.rows("SELECT state FROM task") == [{"state": "cancelled"}], "unexpected task count")
+    return dict(desks=2, tasks=1, ownership_transferred=True, original_source_preserved=True)
+
+
 SCENARIOS = {
     "conformance": audit, "intake": intake, "admission": admission, "handoff": handoff,
     "cancellation": cancellation, "hygiene": hygiene, "registrations": registrations,
     "restart": recovery, "rollback": rollback_fixture.rehearse,
-    "private_plan": private_plan, "quota_windows": quota_windows,
+    "private_plan": private_plan, "quota_windows": quota_windows, "desks": desks,
 }
 
 

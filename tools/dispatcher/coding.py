@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 
-from . import change_set, feedback, mailbox, scope
+from . import change_set, feedback, handover, mailbox, scope
 
 ERRORS = (AttributeError, OSError, KeyError, TypeError, ValueError, OverflowError, RuntimeError,
           subprocess.SubprocessError)
@@ -32,7 +32,7 @@ def brief(run):
     )
 
 
-def bind(store, job, node):
+def bind(store, job, config):
     """An explicit continuation consumes one verified predecessor. General workspace selectors cannot join."""
     work = job.get("worktree", "")
     if not work.startswith("order-") or not mailbox.KEY.fullmatch(work[6:]):
@@ -49,8 +49,9 @@ def bind(store, job, node):
     previous = store.get(job["parent_task"])
     before = previous["job"]
     resume = store.resume(previous["id"])
+    origin = job["request_origin"]
     if (previous["state"] != "succeeded" or before.get("capture_changes") is not True or not resume
-            or any(before["request_origin"].get(k) != job["request_origin"].get(k) for k in ("source", "confined"))
+            or not handover.original(store, config, before, origin["source"], origin.get("confined", ""))
             or any(job.get(k) != v for k, v in resume.items())
             or any(job.get(k) != before.get(k) for k in
                    ("project", "harness", "model", "provider", "effort", "fast", "persistent", "base_commit", "repo"))
@@ -69,7 +70,7 @@ def bind(store, job, node):
             raise ValueError("stale snapshot")
         job["continuation_head"] = snapshot["head"]
         job["continuation_dirty"] = snapshot["dirty"]
-        git = change_set.Inspector.for_attempt(before, attempt, node)
+        git = change_set.Inspector.for_attempt(before, attempt, config.get("node", {}))
         git.verify_continuation(snapshot["head"], snapshot["dirty"])
     except ERRORS:
         raise ValueError("the original coding snapshot or checkout changed") from None
@@ -187,7 +188,7 @@ def validate(body):
         raise ValueError("invalid coding request")
 
 
-def respond(store, worker, source, project, body, node=None):
+def respond(store, worker, source, project, body, node=None, *, config=None):
     """Never search the fleet for a private question or transmit an answer to a guessed destination."""
     try:
         validate(body)
@@ -195,9 +196,8 @@ def respond(store, worker, source, project, body, node=None):
             task = body["task"]
             row = store.get(task)
             job = row["job"]
-            origin = job["request_origin"]
             proof = row["why"].get("verification") or {}
-            if (origin["source"] != source or origin.get("confined", "") != project
+            if (not handover.original(store, config or {}, job, source, project)
                     or row["state"] not in ("running", "succeeded") or row["generation"] != body["generation"]
                     or job.get("capture_changes") is not True or job["scope"] != "worktree"
                     or proof.get("confined") is not True or proof.get("execution") != "supervised process"

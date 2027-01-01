@@ -6,6 +6,8 @@
 | --- | --- |
 | Peer | A device in the local roster. Every peer can send orders and inspect activity. |
 | Initiator | The peer that sent a particular order. |
+| Desk | A person, agent or app using the CLI on a peer to dispatch and track work. A fleet can have many desks. |
+| Desk owner | The peer that can correct eligible tasks or cancel them. The sender starts as owner. |
 | Initiator-only peer | A device that can send orders and inspect activity but has no receiver. |
 | Worker | A peer that can also run tasks. One worker can run several agents at once. |
 | Receiver | The local `rally serve` process that accepts and records a worker’s tasks. |
@@ -17,6 +19,8 @@
 | --- | --- |
 | Order | One submission describing the work, settings and optional destination. |
 | Request ID | The sender’s identifier for an order. Use `rally receipt` with this ID if delivery is uncertain. |
+| Work ID | An optional identifier shared by desks before submission. It directs every retry to one worker and one accepted group. |
+| Handoff | An offer and acceptance between two peers to change who manages a task group on its current worker. |
 | Task | One independently tracked unit of execution with an ID committed by the worker. |
 | Attempt | One try at starting and running a task. A retry keeps the task ID. |
 | Swarm | Several independent tasks from one order on one worker. Each gets a separate ID and workspace. |

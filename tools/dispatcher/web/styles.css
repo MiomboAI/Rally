@@ -167,7 +167,7 @@ body:has(dialog[open]){overflow:hidden}
 .drawer-section>h3{margin-bottom:14px}
 dl{display:grid;grid-template-columns:minmax(90px, .85fr) minmax(0,1.6fr);align-items:baseline;gap:11px;font-size:13px}
 dt{color:var(--muted)}
-dd{text-align:right}
+dd{text-align:right;overflow-wrap:anywhere}
 dd .text-btn{display:inline-flex;white-space:normal}
 .drawer-section .control{justify-content:center;width:100%}
 @media(max-width:1080px){

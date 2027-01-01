@@ -104,7 +104,8 @@ def advance(network, home, project, fd, key, original):
             else:
                 if not isinstance(task, dict) or task.get("id") != receipt["id"]:
                     raise ValueError("owner could not confirm task")
-                if task.get("state") != "queued" or task.get("generation") or task.get("revisions"):
+                if (task.get("state") != "queued" or task.get("generation") or task.get("revisions")
+                        or task.get("owner_revision")):
                     _save(fd, key + ".settled", dict(destination=current))
                     return receipt
                 proposed = _destination(network, key, project, pinned, current, visited, candidate)

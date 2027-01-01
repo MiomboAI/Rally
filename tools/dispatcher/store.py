@@ -37,6 +37,15 @@ CREATE TABLE IF NOT EXISTS amendment(
 CREATE TABLE IF NOT EXISTS submission(
  source TEXT NOT NULL, request TEXT NOT NULL, body TEXT NOT NULL, task TEXT UNIQUE REFERENCES task(id),
  refusal TEXT, created REAL NOT NULL, PRIMARY KEY(source,request));
+CREATE TABLE IF NOT EXISTS desk_order(
+ task TEXT PRIMARY KEY REFERENCES task(id), origin_device TEXT NOT NULL, work_id TEXT UNIQUE);
+CREATE TABLE IF NOT EXISTS shared_retry(
+ source TEXT NOT NULL, request TEXT NOT NULL, digest TEXT NOT NULL,
+ task TEXT NOT NULL REFERENCES desk_order(task), PRIMARY KEY(source,request));
+CREATE TABLE IF NOT EXISTS desk_offer(
+ task TEXT NOT NULL REFERENCES desk_order(task), revision INTEGER NOT NULL, offer TEXT NOT NULL UNIQUE,
+ sender TEXT NOT NULL, sender_device TEXT NOT NULL, recipient TEXT NOT NULL, recipient_device TEXT NOT NULL,
+ offered REAL NOT NULL, outcome TEXT, resolved REAL, PRIMARY KEY(task,revision));
 CREATE TABLE IF NOT EXISTS withdrawal(
  source TEXT NOT NULL, project TEXT NOT NULL, request TEXT NOT NULL, created REAL NOT NULL,
  PRIMARY KEY(source,project,request));

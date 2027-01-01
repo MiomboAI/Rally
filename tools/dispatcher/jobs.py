@@ -70,8 +70,11 @@ def _saved(fd, key):
     if rebalance._read(fd, prefix + ".released") is not None:
         return _pending(key, "transferring", "The next worker has not confirmed acceptance."), None
     history = receipt_history.confirmed(fd, key, order, current)
+    shared = {}
+    if "work_id" in order:
+        shared.update(work_id=order["work_id"], source=first["source"], reused=first.get("reused", False))
     return dict(version=1, job_id=key, delivery="accepted", destination=current["destination"],
-                ids=history["ids"], history=history), device
+                ids=history["ids"], history=history, **shared), device
 
 
 def _route(network, home, key):
@@ -97,7 +100,8 @@ def _query(network, home, job, task, action):
     reply = network.query(worker, message)
     if (not isinstance(reply, dict) or reply.get("request") != message["request"]
             or reply.get("destination") != worker or reply.get("redirect") or "error" in reply
-            or reply.get("pending") or reply.get("unreachable") or reply.get("job_id", job["job_id"]) != job["job_id"]):
+            or reply.get("pending") or reply.get("unreachable")
+            or not job.get("reused") and reply.get("job_id", job["job_id"]) != job["job_id"]):
         raise ValueError("worker could not confirm the requested " + action)
     return reply
 
@@ -119,7 +123,8 @@ def _statuses(network, home, job, deadline):
                 task = _query(network, home, job, identity, "status")["task"]
                 moves = job["history"]["moves"]
                 if (task.get("id") != identity or task.get("target") != worker
-                        or task.get("machine") not in (None, worker) or task.get("source") != network.name
+                        or task.get("machine") not in (None, worker) or task.get("source") != job.get("source", network.name)
+                        or task.get("work_id") != job.get("work_id")
                         or task.get("moved_from") != (moves[-1]["from"] if moves else None)
                         or task.get("group") != ids[0] or type(task.get("member")) is not int
                         or task["member"] != member or task.get("state") not in queue_reasons.TASK_STATES):
@@ -152,6 +157,8 @@ def inspect(network, home, key, *, deadline=None):
 
 
 def _retrieve(network, home, job, member, path, changes):
+    if job.get("source") and job["source"] != network.name:
+        raise ValueError("private results stay on the original submitting peer")
     ids = job["ids"]
     if member is None and len(ids) != 1:
         raise ValueError("choose one review with --member N")
@@ -181,6 +188,8 @@ def _retrieve(network, home, job, member, path, changes):
 def render(job):
     text = cli_views._text
     lines = ["Job  " + text(job["job_id"]), "Delivery  " + text(job["delivery"])]
+    if job.get("work_id"):
+        lines += ["Work ID  " + text(job["work_id"]), "Submitted by  " + text(job["source"])]
     if job.get("history"):
         history = job["history"]
         lines.append("Route  " + " → ".join([history["initial"], *(hop["to"] for hop in history["moves"])]))

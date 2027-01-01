@@ -176,8 +176,19 @@ class OperatorCLI(unittest.TestCase):
             raise OSError("worker asleep")
 
         self.call.side_effect = call
-        code, output, _ = self.cli("wait", TASK, "--timeout", ".1", "--interval", ".005")
+        # Give each scripted response a full poll. With a real 100 ms budget,
+        # an extra poll just before expiry could time out on a busy machine
+        # and replace the intended "worker asleep" observation.
+        with patch.object(request.waiting, "time") as clock:
+            clock.monotonic.return_value = 0
+
+            def advance(seconds):
+                clock.monotonic.return_value += seconds
+
+            clock.sleep.side_effect = advance
+            code, output, _ = self.cli("wait", TASK, "--timeout", "10", "--interval", "5")
         self.assertEqual(code, 124)
+        self.assertEqual(self.call.call_count, 2)
         result = json.loads(output)
         self.assertNotIn("task", result)
         self.assertEqual(result["last_known"]["blocker"], "no free slots")

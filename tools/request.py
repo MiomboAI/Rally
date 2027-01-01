@@ -95,8 +95,9 @@ Omit --human for JSON output.""")
                         help="peer roster (default ~/.local/state/rally/config.json)")
     parser.add_argument("--wait", default=20, type=int, help="per-peer timeout in seconds (default 20)")
     sub = parser.add_subparsers(dest="action", required=True)
-    from dispatcher import fleet_check, jobs, repair, upgrade
+    from dispatcher import fleet_check, handover, jobs, repair, upgrade
     fleet_check.arguments(sub)
+    handover.arguments(sub)
     jobs.arguments(sub, seconds)
     repair.arguments(sub)
     upgrade.arguments(sub)
@@ -134,12 +135,18 @@ Omit --human for JSON output.""")
                              help="check an order without sending its brief, saving it or starting work")
     orders.arguments(preview, task_required=False)
     preview.add_argument("--input", type=Path, help="inspect a private input directory locally")
+    preview.add_argument("--share", action="store_true", help="issue a shared work ID pinned to the selected worker")
     preview.add_argument("--human", action="store_true", help="show reasons for each worker")
     amend.arguments(sub.add_parser("amend", allow_abbrev=False,
                                    help="correct your queued task without creating a new order"))
     submit.add_argument("--input", type=Path, help="private input directory, at most 16 MiB")
     submit.add_argument("--key", help="stable request ID for retries (32 lowercase hex digits)")
+    submit.add_argument("--work-id", help="reuse one work ID from preflight --share across desks")
+    work = sub.add_parser("work", allow_abbrev=False, help="find a shared order and all its tasks from any desk")
+    work.add_argument("work_id", metavar="WORK_ID")
+    work.add_argument("--human", action="store_true", help="show the owner and every task")
     listing = sub.add_parser("list", help="all active fleet tasks, paginated")
+    listing.add_argument("--owner", help="only tasks managed by this peer")
     listing.add_argument("--workflow", help="only tasks with this exact workflow ID")
     listing.add_argument("--orchestrator", help="only tasks from this orchestrator label")
     listing.add_argument("--all", action="store_true", help="include completed tasks")
@@ -220,7 +227,7 @@ Omit --human for JSON output.""")
         except ValueError as exc:
             parser.error(str(exc))
     os.umask(0o077)
-    if args["action"] in ("submit", "amend"):
+    if args["action"] in ("submit", "amend", "handoff"):
         print("Request ID " + key, file=sys.stderr, flush=True)
     try:
         if args["action"] == "wait-revision":

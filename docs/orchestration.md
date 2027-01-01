@@ -7,10 +7,92 @@ is required.
 
 Use `rally` after installation or `tools/rally` from a checkout.
 
-For a plan that waits for verified dependencies, use [private coding workflows](coding.md).
-The labels below are also available on independent orders.
+## Work from multiple desks
+
+Any person, agent or app using the CLI on an enrolled peer can act as
+a **desk**. A desk needs no special role or always-on service. A worker
+can also be a desk. Several agents using the same peer and project
+context share its authority. Give them different `--orchestrator`
+labels for attribution. Use separate enrolled peers for separate control.
+
+| What you have | What to run |
+| --- | --- |
+| A sender's local job ID | `rally job "$job_id"` on that peer |
+| A committed task ID | `rally status "$task_id"` from any peer |
+| One shared work ID | `rally work "$work_id"` from any peer |
+| A peer managing several orders | `rally list --owner laptop-1 --all` |
+| Several distinct orders in one project | Give them a common `--workflow` label |
+
+### Share one order
+
+Run the preview **once**, with the same project and placement options
+you intend to submit. This example asks Rally to select a worker.
+
+```sh
+rally preflight --project sample --scope read-only --share --human
+```
+
+Save the complete `work_id` from JSON or the **Work ID** line. The
+preview creates no tasks and reserves no capacity. Share that ID before
+sending. Anyone who only needs to observe can skip straight to `work`.
+
+```sh
+rally submit --project sample --scope read-only --work-id "$work_id" \
+  --task "Check the migration guide for missing prerequisites."
+rally work "$work_id" --human
+```
+
+The first accepted submission fixes the order, its source and its task IDs.
+Even if the reply is lost, a second desk sending the same order with that
+ID gets the same group and `reused: true`. A different agent label is fine.
+Keep the original brief, project context, settings, agent count and private
+input identical. The worker refuses conflicting arguments. Every desk
+still keeps its own job ID for its local records.
+
+Each preview issues a fresh ID. Two independently generated IDs or two
+ordinary submissions can create separate orders, even with the same text
+or local `--key`. A shared ID pins the selected worker and device. If it
+is offline, keep the ID and retry there. Never generate a replacement
+to resolve uncertainty. Upgrade the worker and participating CLIs before
+using shared IDs.
+
+### Hand off management
+
+The original sender is the first owner. To pass management of an accepted
+group to another enrolled peer, use any member's task ID. The group must
+still have queued or running work. Ordinary orders also support handoff.
+
+```sh
+# On the current owner's peer
+rally handoff "$task_id" --to laptop-1 --human
+
+# On laptop-1, inspect the group and use the displayed offer ID
+rally status "$task_id" --human
+rally handoff "$task_id" --accept "$offer_id" --human
+rally list --owner laptop-1 --human
+```
+
+Offers expire after 15 minutes. Until acceptance the owner retains control
+and may run `rally handoff "$task_id" --revoke "$offer_id"`. The designated
+peer can accept directly at the worker even if the sender goes offline.
+The worker checks both enrolled devices and the original confinement
+context. If a reply is lost, check `status` or repeat the command with
+the printed `--key`. A superseded offer cannot take control.
+
+The worker records the offer and its outcome. `source` always means
+the original peer. `owner` identifies the current manager. A handoff
+applies to the whole group and keeps it on its worker from the first
+offer onward. The new owner can [correct an eligible queued task](requests.md#correct-a-queued-task)
+or [cancel a task](requests.md#cancel-a-task-or-withdraw-an-order).
+Neither action changes the original receipt. Private results, saved
+sessions, coding feedback and the sender's outbox stay with the original
+peer. Terminal access follows its own policy. A work ID, offer ID or
+display name grants no authority by itself.
 
 ## Link related orders
+
+For a plan that waits for verified dependencies, use [private coding workflows](coding.md).
+The labels below are also available on independent orders.
 
 For a release review, one agent might ask one worker to check migration
 steps and another to check rollback instructions. Use a common workflow

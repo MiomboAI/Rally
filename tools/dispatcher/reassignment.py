@@ -3,16 +3,22 @@ from __future__ import annotations
 
 import json
 
-from . import intake, mailbox, mesh, packets
+from . import handover, intake, mailbox, mesh, packets
 
 
-def release(store, source, project, key, target):
+def release(store, source, project, key, target, *, config):
     """An ambiguous delivery or an earlier attempt never confers permission to move."""
     with store.write():
         prior = store.rows("SELECT task,body FROM submission WHERE source=? AND request=?", source, key)
         if not prior or not prior[0]["task"] or json.loads(prior[0]["body"])[0] != project:
             return dict(error="no accepted request in this context")
         group = prior[0]["task"]
+        first = store.get(group)["job"]
+        state = handover.current(store, first)
+        if state["version"]:
+            return dict(error="a handoff keeps this group on its current worker", retained=True)
+        if not handover.authorized(state, config, first, source, project):
+            return dict(error="original sender identity changed", retained=True)
         rows = store.rows("""SELECT id,state,generation,job,why FROM task
                              WHERE json_extract(job,'$.group')=? ORDER BY rowid""", group)
         if not rows or len(rows) != json.loads(rows[0]["job"]).get("agents", 1):
