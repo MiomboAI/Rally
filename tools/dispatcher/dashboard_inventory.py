@@ -7,6 +7,10 @@ import uuid
 
 from . import dashboard_activity, inventory_catalog as catalog, inventory_service, mailbox, mesh
 
+# Local ownership receipts are visible in history only. Never add their
+# actions to the inventory-change protocol or the browser's allowed actions.
+HISTORY_ACTIONS = (*catalog.ACTIONS, "adopt", "secure")
+
 
 def _time(value):
     if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
@@ -46,7 +50,7 @@ def snapshot(views, writable):
     result = dict(machines={}, unavailable={}, changes=[], demo=views.config is None, writable=writable)
     if views.config is None:
         return result
-    network = dashboard_activity.ReadMesh(views.config, min(views.wait, 10))
+    network = dashboard_activity.ReadMesh(views.config, views.wait)
 
     def read(name):
         try:
@@ -60,7 +64,7 @@ def snapshot(views, writable):
                 view["problem"] = str(raw["problem"])[:180]
             changes = []
             for change in raw.get("changes", [])[:50]:
-                if change["action"] not in catalog.ACTIONS:
+                if change["action"] not in HISTORY_ACTIONS:
                     raise ValueError("unknown inventory action")
                 changes.append(dict(_metadata(change, False), machine=name, at=_time(change["at"]),
                                     action=change["action"], ok=_result(change)["ok"]))

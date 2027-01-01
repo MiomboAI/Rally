@@ -7,7 +7,7 @@ import sys
 import time
 
 from . import checkpoint, currency, desktop, orders, pressure, scope, sync
-from .routes import check_job, settings, Unavailable
+from .routes import admission_evidence, check_job, Unavailable
 
 
 ERRORS = (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError)
@@ -82,8 +82,7 @@ class Engine:
                 raise Unverified("worker scope or limits do not match the reservation")
             if status.get("exec_verified") is not True:
                 raise Unverified("ordered harness arguments not observed on the supervised process")
-        expected = dict(settings=settings(job), scope=job["scope"], input_digest=job.get("input_digest"),
-                        version=sample["harness_versions"][job["harness"]])
+        expected = admission_evidence(job, sample)
         if status.get("verification") != expected:
             raise Unverified("missing or mismatched harness settings, version, input or scope receipt")
         resume_id = None

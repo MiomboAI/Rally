@@ -10,7 +10,7 @@ from unittest.mock import patch
 from tools.dispatcher import bundled_skill, inventory_links, inventory_store, sync_local
 
 
-class BundledSkillTests(unittest.TestCase):
+class BundledSkillFixture(unittest.TestCase):
     def setUp(self):
         self.addCleanup(os.umask, os.umask(0o077))
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -45,6 +45,8 @@ class BundledSkillTests(unittest.TestCase):
         inventory_store.record(self.home, "fixture", "example", op,
                                lambda: (".agents/skills", "rally", digest, "Registered."))
 
+
+class BundledSkillTests(BundledSkillFixture):
     def test_advanced_link_and_old_declaration_reconcile_without_persistent_changes(self):
         original = deepcopy(self.views)
         self.link.symlink_to(self.second)

@@ -63,6 +63,73 @@ removal or takeover. Only updates to existing inventory-owned skill and
 MCP registrations qualify. Baseline links follow their own release
 procedure. Native macOS stays read-only for this command.
 
+## Local owner repairs
+
+Run these commands as the account that owns the affected Linux worker,
+outside a project sandbox. Rally checks the private default roster and
+the worker's local device identity. There is no remote or fleet apply.
+The dashboard shows registration history and has no repair control.
+
+Start with a read-only preview. Inspect every selected entry and copy
+the complete plan ID. Repeat the command with the same options and
+`--apply "$plan"` only after deciding to make those exact changes.
+Omit `--human` for JSON. An explicit selection must qualify in full.
+Without selectors the preview covers all eligible local entries.
+Repeat a selector to limit a batch. A changed plan stops before applying.
+Rally rechecks each entry during the batch. If a later entry fails,
+earlier changes can remain. Inspect the current state before retrying.
+
+### Cancelled Pi reviews
+
+Use this when `rally status` says a cancelled review still holds a slot.
+
+```sh
+rally repair reviews --task "$task_id" --human
+rally repair reviews --task "$task_id" --apply "$plan" --human
+rally status "$task_id" --human
+```
+
+Rally checks the cancelled attempt, its original admission receipt,
+the detached single-pane terminal and the confined process group.
+Only a verified read-only Pi process with a graceful exit handler and
+no child workload qualifies. Attached, running, saved, resumed and
+write-enabled sessions stay untouched.
+
+Apply records a private one-use request under
+`~/.local/state/rally/review-exits/` and sends one SIGTERM through a
+Linux process descriptor. There is no forced exit, signal to a process
+group or automatic retry. An interrupted request may remain unconfirmed.
+The receiver keeps the slot reserved until it verifies exit. Check
+`draining` in status and the reserved count in `rally load --human`.
+The cancelled task and any saved output remain in the worker's ledger.
+
+### Existing Rally skill links
+
+Use this for an existing bundled link without a matching receipt.
+For example, to review the shared discovery directory, run
+
+```sh
+rally repair skills --harness shared --human
+rally repair skills --harness shared --apply "$plan" --human
+rally verify --target node-a --human
+```
+
+If group write blocks adoption, preview again with
+`--secure-directories`. Review every displayed directory and mode
+before including that option on apply. It removes only group write
+from the listed owner-controlled directories when the owner's primary
+group is private. It never walks the contents recursively. Other
+group members, access control lists, world write, special mode bits
+and redirected directories require manual review.
+
+Rally checks the published launcher, installed CLI and both skill
+copies. A direct, owner-controlled link in a standard discovery
+directory must point to a published skill with identical contents.
+Custom overrides, extra files, changed contents and missing links
+are skipped. A confirmed adoption advances an older pin and records
+ownership for future upgrades. An already current link keeps its inode.
+Allow the next worker probe to refresh the registration report.
+
 ## Roll out a pinned revision
 
 1. Save a fleet check, active and queued order IDs, the previous release

@@ -17,7 +17,7 @@ PUBLISHED = re.compile(r"\.local/share/rally-tools/releases/[0-9a-f]{40}/tools/s
 ERRORS = (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, sqlite3.Error, OverflowError)
 
 
-def _source(home, release):
+def _source(home, release, *, selected=None):
     """Recognize the exact installed layout, including a trusted, unredirected marker."""
     source = str((release / "tools/skills/rally").relative_to(home))
     if not PUBLISHED.fullmatch(source):
@@ -35,7 +35,8 @@ def _source(home, release):
         if candidate.is_symlink() and os.readlink(candidate) == target:
             launcher, script = candidate, release / target
             break
-    if launcher is None or launcher.resolve(strict=True) != script:
+    if (launcher is None or launcher.resolve(strict=True) != script
+            or (selected is not None and selected.resolve(strict=True) != script)):
         raise ValueError("unverified release")
     inventory_links.source_info(home, dict(kind="capability", source=str(script.relative_to(home))))
     return source
@@ -72,6 +73,16 @@ def _private_state(home):
     info = state.lstat()
     return (stat.S_ISDIR(info.st_mode) and state.resolve(strict=True) == state
             and info.st_uid == os.getuid() and not info.st_mode & 0o077)
+
+
+def eligible_targets(home, targets):
+    """Release links only. Both automatic upgrades and owner repairs respect overrides."""
+    from . import inventory_catalog
+    targets = dict(targets)
+    for item in inventory_catalog.staged(home).values():
+        if item["kind"] == "skill" and item["name"] == "rally":
+            targets.pop(item["target"], None)
+    return targets
 
 
 def _record(home, harness, action, change):
@@ -141,11 +152,7 @@ def reconcile(home, node, *, previous=None):
         owners = inventory_store.owners(home)
         if not owners:
             return 0
-        from . import inventory_catalog
-        for item in inventory_catalog.staged(home).values():
-            if item["kind"] == "skill" and item["name"] == "rally":
-                targets.pop(item["target"], None)
-        for directory, harness in targets.items():
+        for directory, harness in eligible_targets(home, targets).items():
             owned = owners.get((directory, "rally"))
             if owned:
                 try:

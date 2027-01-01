@@ -379,6 +379,9 @@ subsets of `active` on a machine and `reserved` on a provider pool.
 Do not add these counts to occupied sessions. A cancelled task with no
 attempt holds no slot. A missing probe cannot free a reservation.
 
+On Linux, the worker owner can [preview a graceful exit](fleet-checks.md#cancelled-pi-reviews)
+for a detached read-only Pi review. Cancellation alone never requests an exit.
+
 Completed and held tasks, saved receipts and evidence are retained.
 An unknown cancellation outcome can be checked with `status` and safely
 retried with the same task ID.

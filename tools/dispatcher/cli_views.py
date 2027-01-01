@@ -99,6 +99,9 @@ def _load(reply):
             suffix = " (" + ", ".join(detail) + ")" if detail else ""
             warnings.append(f"{_text(name)}  Awaiting exit  {cancelled} cancelled, {completed} completed{suffix}. "
                             "These slots are included in reserved.")
+            if cancelled and any(p.get("harness") == "pi" and p.get("cancelled_draining") for p in pools):
+                warnings.append(f"{_text(name)}  The Linux worker owner can preview detached Pi reviews "
+                                "with rally repair reviews --human.")
         if slots and not machine.get("stale_at"):
             shadow = machine.get("pressure_shadow")
             load, limit = machine.get("load"), machine.get("max_load")
@@ -173,6 +176,10 @@ def _details(task):
     ]
     if task.get("draining") is True:
         values.append(("Capacity", "Slot held until the worker confirms exit."))
+        if (task.get("state") == "cancelled" and task.get("harness") == "pi"
+                and task.get("scope") == "read-only"):
+            values.append(("Owner", "On the Linux worker, preview with rally repair reviews --task "
+                           + _text(task.get("id")) + " --human."))
     codes = task.get("reason_codes")
     if (task.get("state") == "queued" and task.get("generation") == 0 and isinstance(codes, list)
             and ("project_link" in codes or "project_missing" in codes)):

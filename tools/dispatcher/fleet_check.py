@@ -162,6 +162,8 @@ def render(result):
                 if r.get("unsafe_directory"):
                     details.append(f"{name}  {r['harness']}  Check ownership and group or public write access "
                                    "on the skill directory and its parents.")
+                if r["target"] == "release" and r["content"] == "matches":
+                    details.append(f"{name}  The Linux worker owner can preview with rally repair skills --human.")
     headings = ("MACHINE", "STATE", "CLI", "RECEIVER", "LAUNCHER", "PROBE", "METERS")
     return "\n".join([f"Expected  {result['revision']}", *cli_views._table(headings, rows), *details])
 
