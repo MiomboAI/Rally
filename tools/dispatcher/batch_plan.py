@@ -9,7 +9,7 @@ import sys
 import time
 import uuid
 
-from . import cli_views, orders, packing, placement, preflight, resources, sync
+from . import cli_views, orders, packing, placement, preflight, resources, sync, workload
 
 FIELDS = {"project", "repo", "worktree", "branch", "target", "kind", "requires", "heavy", "mib",
           "scope", "capture_changes", "base_commit", *preflight.SETTINGS}
@@ -128,6 +128,7 @@ def compare(previews, *, now=None, **budget):
             pools = [p for p in row["pools"] if (p["harness"], p["model"]) == lane
                      and (not order.get("provider") or p.get("provider") == order["provider"])]
             score = resources.score(row, pools, mib, order.get("heavy", False), now=now)
+            score += workload.penalty(workload.history(row, order, mib, now))
             cost = round(10000 * score)
             rank = (score, row["queued"], row["occupied"], row["load"], name)
             options.append((rank, packing.Option(name, cost, tuple(needs))))

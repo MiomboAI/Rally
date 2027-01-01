@@ -197,6 +197,12 @@ def render(action, reply):
                  row.get("mib"), ", ".join(filter(None, [*row["reasons"], provider_hint(row)])))
                 for name, row in reply["workers"].items()]
         lines = _table(("WORKER", "STATE", "MiB", "REASONS"), rows)
+        for name, row in reply["workers"].items():
+            if sample := row.get("memory_history"):
+                n = sample["completed"] + sample["oom"]
+                peak = sample.get("p90_mib")
+                note = f"  Successful peak p90 {peak} MiB." if peak else ""
+                lines.append(f"{_text(name)}  Matching memory history  {sample['oom']}/{n} out of memory.{note}")
         if reply.get("target"):
             label = "Selected" if reply.get("ready") else "Proposed (waiting)"
             lines.append(label + "  " + _text(reply["target"]) + "  " + _settings(reply))

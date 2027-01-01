@@ -12,7 +12,7 @@ import time
 import traceback
 
 from . import (amend, client, collector, currency, desktop, glm, intake, mailbox, mesh, meter, orders, packets, preflight, provider_wait, record,
-               reassignment, rebalance, resources, scope, setup_cli, supervision, sync, wire)
+               reassignment, rebalance, resources, scope, setup_cli, supervision, sync, wire, workload)
 from .engine import Engine
 from .routes import Routes
 from .placement import check_capabilities, load_blocker, occupied_sessions, pending_mib, pool_blocker, rank, session_limit
@@ -397,6 +397,7 @@ class Destination:
                         result.update(preflight.resolve(self.config, body["resolve_settings"], store.clock()))
                     try:
                         result["order_mib"] = orders.memory_mib(self.config, body, slug)
+                        result.update(workload.observe(store.db, body, result["order_mib"], store.clock()))
                     except ValueError as exc:
                         result["memory_blocker"] = str(exc)
                 if body.get("placement") or body.get("project"):
