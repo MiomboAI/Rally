@@ -1,6 +1,7 @@
 """Explicit local owner actions. No repair opcode is accepted by a receiver."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 import fcntl
 import json
 import os
@@ -36,12 +37,31 @@ def arguments(sub):
         command.add_argument("--human", action="store_true", help="show changes and skipped entries")
 
 
-def private_file(path):
-    info = path.lstat()
+def _private(info):
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
             or info.st_nlink != 1 or info.st_mode & 0o077):
         raise ValueError("expected a private local Rally file")
     return info.st_dev, info.st_ino
+
+
+def private_file(path):
+    return _private(path.lstat())
+
+
+def _lock(fd, stack):
+    # The login watcher locks the directory for its entire lifetime. Another
+    # collector locks the roster. Repairs must contend only with repairs.
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    lock = os.open("repair.lock", flags, 0o600, dir_fd=fd)
+    stack.callback(os.close, lock)
+    info = os.fstat(lock)
+    identity = _private(info)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise ValueError("another owner repair is in progress, preview again when it finishes") from None
+    if info.st_size or identity != _private(os.stat("repair.lock", dir_fd=fd, follow_symlinks=False)):
+        raise ValueError("unexpected local repair lock")
 
 
 def owner(home, path):
@@ -71,10 +91,10 @@ def execute(home, path, *, kind, selected=None, secure_directories=False, apply=
         raise ValueError("use distinct exact selectors, at most 256 per preview")
     if apply is not None and not re.fullmatch("[0-9a-f]{64}", apply):
         raise ValueError("supply the complete plan from a fresh local preview")
-    with sync_local.directory(home, Path(".local/state/rally"), trusted=True) as fd:
-        if apply is not None:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with sync_local.directory(home, Path(".local/state/rally"), trusted=True) as fd, ExitStack() as stack:
         name, node, device = owner(home, path)
+        if apply is not None:
+            _lock(fd, stack)
         actions, skipped = handler.preview(home, name, node, keys, secure_directories)
         # Never let an explicit selection silently become a smaller batch.
         plan = None

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from tests.test_bundled_skill import BundledSkillFixture
 from tools.dispatcher import (bundled_skill, dashboard_inventory, inventory_service, inventory_store,
-                               repair, skill_repair, sync_local, verify_local)
+                               refresh, repair, skill_repair, verify_local)
 
 
 class SkillRepair(BundledSkillFixture):
@@ -79,7 +79,9 @@ class SkillRepair(BundledSkillFixture):
         with self.assertRaises(ValueError):
             self.check(selected=["shared"], apply=preview["plan"])
         self.assertEqual(mode(self.skills), 0o770)
-        reply = self.check(**args, apply=preview["plan"])
+        self.path.write_text("{}")
+        with refresh.locked(self.state), refresh.locked(self.state, roster=self.path.name):
+            reply = self.check(**args, apply=preview["plan"])
         self.assertNotIn("error", reply)
         self.assertEqual((mode(self.skills.parent), mode(self.skills), mode(other)), (0o755, 0o750, 0o664))
         self.assertEqual(other.read_text(), "existing")

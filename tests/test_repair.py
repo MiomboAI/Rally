@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.dispatcher import cli_views, mesh, repair, review_repair, skill_repair, sync_local
+from tools.dispatcher import cli_views, mesh, refresh, repair, review_repair, skill_repair
 
 
 class Owner(unittest.TestCase):
@@ -81,16 +81,46 @@ class Owner(unittest.TestCase):
                 patch.object(review_repair, "perform", side_effect=apply) as perform:
             args = dict(home=self.home, path=self.path, kind="reviews")
             plan = repair.execute(**args)["plan"]
-            with sync_local.directory(self.home, Path(".local/state/rally")) as fd:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                with self.assertRaises(BlockingIOError):
+            lock = self.path.with_name("repair.lock")
+            self.assertFalse(lock.exists())
+            with lock.open("x") as stream:
+                fcntl.flock(stream, fcntl.LOCK_EX)
+                with self.assertRaisesRegex(ValueError, "repair.*in progress"):
                     repair.execute(**args, apply=plan)
+                self.assertEqual(repair.execute(**args)["plan"], plan)
+                perform.assert_not_called()
             result = repair.execute(**args, apply=plan)
             self.assertIn("error", result)
             self.assertEqual([r.get("result") for r in result["changes"]], ["done", "unconfirmed", None])
             perform.assert_called_once()
             with self.assertRaises(ValueError):
                 repair.execute(**args, apply=plan)
+
+    def test_repairs_and_both_quota_collectors_can_run_at_the_same_time(self):
+        for handler, kind in ((review_repair, "reviews"), (skill_repair, "skills")):
+            with self.subTest(kind=kind), patch.object(handler, "preview", return_value=([dict(change={})], [])), \
+                    patch.object(handler, "perform", return_value="confirmed") as perform, \
+                    refresh.locked(self.path.parent), refresh.locked(self.path.parent, roster=self.path.name):
+                plan = repair.execute(self.home, self.path, kind=kind)["plan"]
+                result = repair.execute(self.home, self.path, kind=kind, apply=plan)
+                self.assertEqual(result["changes"], [dict(result="confirmed")])
+                perform.assert_called_once()
+                self.assertEqual(self.path.with_name("repair.lock").stat().st_mode & 0o777, 0o600)
+
+    def test_refuse_unsafe_lock_without_touching_repair_targets(self):
+        lock = self.path.with_name("repair.lock")
+        with patch.object(review_repair, "preview", return_value=([dict(change={})], [])), \
+                patch.object(review_repair, "perform") as perform:
+            args = dict(home=self.home, path=self.path, kind="reviews")
+            plan = repair.execute(**args)["plan"]
+            for create in (lambda: lock.symlink_to(self.path), lambda: os.link(self.path, lock),
+                           lambda: os.mkfifo(lock), lambda: lock.touch() or lock.chmod(0o644)):
+                create()
+                with self.assertRaises((ValueError, OSError)):
+                    repair.execute(**args, apply=plan)
+                lock.unlink()
+            perform.assert_not_called()
+            self.assertEqual(json.loads(self.path.read_text()), self.config)
 
     def test_cli_has_no_remote_force_or_pid_options(self):
         entry = Path(__file__).resolve().parents[1] / "tools/rally"
