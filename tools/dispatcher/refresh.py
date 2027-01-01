@@ -140,11 +140,12 @@ class DemandRefresh:
         row, denied = self._read()
         if denied and self.retryable(denied):
             event = self._join()
-            if event:
-                completed = event.wait(timeout)
-                row, denied = self._read()
-                if not completed and denied and denied["reason"].startswith("active login "):
-                    denied["reason"] = "active login refresh pending"
+            completed = event is None or event.wait(timeout)
+            # A concurrent refresh can publish and enter cooldown between
+            # the first read and _join, leaving no pending event to wait on.
+            row, denied = self._read()
+            if not completed and denied and denied["reason"].startswith("active login "):
+                denied["reason"] = "active login refresh pending"
         pool = self.config[self.pool_key]
         available = {k: v for k, v in sample["pools"].items() if k != pool}
         unavailable = [p for p in sample.get("unavailable_pools", ()) if p.get("id") != pool]

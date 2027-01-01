@@ -460,6 +460,31 @@ for line in sys.stdin:
             self.assertEqual(checks.call_count, 1)
         self.assertNotIn("pool-a", sample["pools"])
 
+    def test_publication_between_first_read_and_join_is_seen_during_cooldown(self):
+        import threading
+
+        self.activate(recover_login=True)
+        refresh = collector.DemandRefresh(self.config, self.config_path, threading.Event())
+        original_join = refresh._join
+        report = dict(samples={"node-a": dict(pools={})})
+
+        def complete_then_join():
+            # A different caller publishes before this caller acquires the lock.
+            self.assertTrue(refresh.collect())
+            refresh.retry = time.monotonic() + 5
+            return original_join()
+
+        row = dict(harness=collector.HARNESS, auth_state="signed_in", auth_verified=True,
+                   model_verified=True, model="sample", status="ok",
+                   windows=[dict(status="ok", pct_remaining=70, resets_at=time.time()+900)])
+        with (patch.object(refresh, "_join", side_effect=complete_then_join),
+              patch.object(collector, "probe", return_value=row) as probe):
+            sample = refresh.snapshot(report, "node-a", timeout=0)["samples"]["node-a"]
+        self.assertEqual(sample["unavailable_pools"], [])
+        self.assertEqual(sample["pools"]["pool-a"]["quota_pct"], 70)
+        self.assertEqual(sample["provider_refresh_after"], {})
+        self.assertEqual(probe.call_count, 1)
+
     def test_failed_refresh_waits_and_never_reuses_an_old_allowance(self):
         import threading
 

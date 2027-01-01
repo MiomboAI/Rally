@@ -135,7 +135,11 @@ def _meters(config, now):
         keys = [k for k, value in node.get("pools", {}).items() if value == pool]
         label = next((h for h in ADAPTERS if any(k == h or k.startswith(h + "-") for k in keys)), None)
         try:
-            ttl = min(node["ttl"], config.get("provider_ttl", node["ttl"]))
+            # With separate files the quota uses the worker's lifetime.
+            # configured() enforces the shorter login lifetime independently.
+            ttl = node["ttl"]
+            if not config.get("provider_cache"):
+                ttl = min(ttl, config.get("provider_ttl", ttl))
             reading = meter.configured(config, pool, ttl, now, include_quota=True)
             label = reading["harness"] if reading["harness"] in ADAPTERS else label
             state = "measured"

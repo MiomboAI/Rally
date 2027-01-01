@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.conformance_fixture import deployment
-from tools.dispatcher import meter, orders, peer, placement
+from tools.dispatcher import meter, orders, peer, placement, verify_local
 from tools.dispatcher.collector import HARNESS, SOURCE
 from tools.dispatcher.store import Store
 
@@ -123,6 +123,85 @@ class PoolTests(unittest.TestCase):
                     meter.read(self.path, "pool-a", 10, 105, path)
             else:
                 self.assertEqual(meter.read(self.path, "pool-a", 10, 105, path)["at"], 96)
+
+    def split(self, *, quota_at=100, login_at=134, quota=None, login=None):
+        path = self.path.with_name("providers")
+        quota_row = dict(account="same", status="ok", windows=[dict(self.window, resets_at=210)])
+        authority = dict(self.authority, harness=HARNESS, account="same")
+        for file, at, row in ((self.path, quota_at, quota_row | (quota or {})),
+                              (path, login_at, authority | (login or {}))):
+            file.write_text(json.dumps(dict(observed_at=at, pools={"pool-a": row})))
+        return dict(pool_cache=str(self.path), provider_cache=str(path), provider_ttl=10,
+                    node=dict(ttl=60, pools={HARNESS: "pool-a"}))
+
+    def test_verified_quota_keeps_its_own_age_and_expires_with_either_input(self):
+        config = self.split()
+        self.assertEqual(list(verify_local._meters(config, 135)), [dict(harness=HARNESS, state="measured")])
+        result = meter.configured(config, "pool-a", 60, 135, include_quota=True)
+        self.assertEqual((result["at"], result["quota_at"], result["quota_until"], result["until"]),
+                         (100, 100, 144, 144))
+        config = self.split(quota_at=80, login_at=133)
+        result = meter.configured(config, "pool-a", 60, 135, include_quota=True)
+        self.assertEqual((result["quota_until"], result["until"]), (140, 140))
+        config = self.split(quota_at=134, login_at=131)
+        result = meter.configured(config, "pool-a", 60, 135, include_quota=True)
+        self.assertEqual((result["at"], result["quota_at"], result["until"]), (131, 134, 141))
+
+    def test_split_sources_fail_closed_at_each_deadline_and_with_future_rows(self):
+        for args in (dict(login_at=125), dict(quota_at=75), dict(login_at=136), dict(quota_at=136),
+                     dict(login=dict(observed_at=120)), dict(quota=dict(observed_at=65)),
+                     dict(login=dict(observed_at=136)), dict(quota=dict(observed_at=136))):
+            config = self.split(**args)
+            with self.subTest(args=args):
+                with self.assertRaisesRegex(ValueError, "observation stale"):
+                    meter.configured(config, "pool-a", 60, 135)
+                self.assertEqual(list(verify_local._meters(config, 135))[0]["state"], "stale")
+
+    def test_fresh_sign_in_does_not_reset_weekly_quota_or_hide_exhaustion(self):
+        quota = dict(status="exhausted", windows=[dict(status="exhausted", pct_remaining=0,
+                                                       resets_at=210, window_minutes=10080)])
+        for timestamp in (132, 134):
+            config = self.split(login_at=timestamp, quota=quota)
+            with self.assertRaises(meter.PoolUnavailable) as denied:
+                meter.configured(config, "pool-a", 60, 135, include_quota=True)
+            reading = denied.exception.quota
+            self.assertEqual((reading["quota_at"], reading["weekly_pct"], reading["weekly_resets_at"],
+                              reading["quota_until"]), (100, 0, 210, timestamp + 10))
+            self.assertEqual(list(verify_local._meters(config, 135)), [dict(harness=HARNESS, state="exhausted")])
+        config = self.split(quota=quota, login=dict(account="changed"))
+        with self.assertRaises(meter.SuspectMeter):
+            meter.configured(config, "pool-a", 60, 135)
+        self.assertEqual(list(verify_local._meters(config, 135))[0]["state"], "unverified")
+
+    def test_split_caches_obey_credential_expiry_even_with_future_quota_reset(self):
+        config = self.split(login=dict(credential_expires_at=138))
+        result = meter.configured(config, "pool-a", 60, 135, include_quota=True)
+        self.assertEqual(result["until"], 138)
+        self.assertEqual(result["quota_until"], 138)
+        with self.assertRaisesRegex(ValueError, "credential expired"):
+            meter.configured(config, "pool-a", 60, 138)
+
+    def test_split_cache_limits_are_finite_and_never_relax_the_worker_limit(self):
+        config = self.split(login_at=130, quota_at=130)
+        for bad in (False, 0, -1, "300", None, float("inf"), float("nan")):
+            with self.subTest(age=bad), self.assertRaises(ValueError):
+                meter.configured(dict(config, provider_ttl=bad), "pool-a", 60, 135)
+        result = meter.configured(dict(config, provider_ttl=120), "pool-a", 60, 135)
+        self.assertEqual(result["until"], 190)
+        config = self.split(login=dict(observed_at=128), quota=dict(windows=[]))
+        self.assertEqual(meter.configured(config, "pool-a", 60, 135)["until"], 138)
+        config = self.split(login=dict(auth_state="signed_out", auth_verified=False))
+        with self.assertRaises(meter.PoolUnavailable) as caught:
+            meter.configured(config, "pool-a", 60, 135)
+        self.assertEqual(caught.exception.until, 144)
+
+    def test_rewriting_either_file_does_not_retimestamp_its_pools(self):
+        config = self.split(quota_at=135, login_at=135, quota=dict(observed_at=90),
+                            login=dict(observed_at=132))
+        reading = meter.configured(config, "pool-a", 60, 135, include_quota=True)
+        self.assertEqual((reading["at"], reading["quota_at"], reading["until"]), (90, 90, 142))
+        config = self.split(quota_at=135, login_at=135, quota=dict(observed_at=77))
+        self.assertEqual(meter.configured(config, "pool-a", 60, 135)["until"], 137)
 
     def test_cloned_windows_or_account_block_every_affected_pool(self):
         for alias in (self.pool | {"windows": [self.window | {"resets_at": "1970-01-01T00:02:10Z"}]},

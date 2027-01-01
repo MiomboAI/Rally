@@ -165,7 +165,8 @@ def configured(config, pool, ttl, now=None, *, include_quota=False):
             reason = ("active login observation stale or in the future" if str(exc) == "provider observation stale or in the future"
                       else "active login or quota not verified, check rally collect")
             raise PoolUnavailable(reason, pool, dict(harness=HARNESS), until=now + ttl) from None
-    row = read(config["pool_cache"], pool, ttl, now, provider_path, dedicated=dedicated, include_quota=include_quota)
+    row = read(config["pool_cache"], pool, ttl, now, provider_path, dedicated=dedicated,
+               provider_ttl=config.get("provider_ttl", 90), include_quota=include_quota)
     if config.get("glm_pool"):
         from . import glm
         if row["harness"] == glm.HARNESS and row.get("provider") == glm.PROVIDER:
@@ -207,7 +208,8 @@ def _quota_summary(windows, observed, deadline, now):
     return result
 
 
-def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, local_slots=None, include_quota=False):
+def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, local_slots=None,
+         include_quota=False, provider_ttl=90):
     """Quota and provider attestations may come from independent observations."""
     if (dedicated or local_slots is not None) and provider_path is not None:
         raise ValueError("provider evidence for a dedicated pool requires a single observation file")
@@ -240,10 +242,23 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, loca
         check_independent(providers["pools"], pool)
         if accounts(quota) and accounts(provider) and not accounts(quota) & accounts(provider):
             raise SuspectMeter("suspect meter: quota and provider identities disagree")
-    times = [timestamp(data["observed_at"]) for data in (cache, providers)]
-    times.extend(timestamp(row["observed_at"]) for row in (quota, provider) if "observed_at" in row)
-    if not number(ttl) or ttl <= 0 or any(not 0 <= now - at <= ttl for at in times) or (
-            local_slots is not None and min(times) + ttl <= now):
+    # A fresh login cannot refresh yesterday's quota. A fresh quota cannot
+    # keep an expired login alive. Check both the file and its pool entry.
+    quota_times = [timestamp(cache["observed_at"])]
+    login_times = [timestamp(providers["observed_at"])]
+    if "observed_at" in quota:
+        quota_times.append(timestamp(quota["observed_at"]))
+    if "observed_at" in provider:
+        login_times.append(timestamp(provider["observed_at"]))
+    times = quota_times + login_times
+    if not number(ttl) or ttl <= 0 or any(not 0 <= now - at <= ttl for at in times):
+        raise ValueError("provider observation stale or in the future")
+    deadline = min(times) + ttl
+    if provider_path:
+        if not number(provider_ttl) or not provider_ttl:
+            raise ValueError("provider requires a positive observation lifetime")
+        deadline = min(deadline, min(login_times) + provider_ttl)
+    if (provider_path or local_slots is not None) and deadline <= now:
         raise ValueError("provider observation stale or in the future")
     if provider.get("auth_state") == "signed_out":
         if provider.get("auth_verified") is not False:
@@ -253,11 +268,11 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, loca
         identity = dict(harness=provider.get("harness"), provider=provider.get("provider"))
         if provider.get("model_verified") is True:
             identity["model"] = provider.get("model")
-        raise PoolUnavailable(SIGNED_OUT, pool, identity, until=min(times) + ttl)
+        raise PoolUnavailable(SIGNED_OUT, pool, identity, until=deadline)
     if builtin and provider.get("status") == "unavailable":
         if local_slots is not None and provider.get("issue") == "login_changed":
             raise PoolUnavailable("active login changed during collection", pool, dict(harness=HARNESS),
-                                  until=min(times) + ttl)
+                                  until=deadline)
         raise ValueError(COLLECTOR_UNAVAILABLE)
     if "auth_state" in provider and provider["auth_state"] != "signed_in":
         raise ValueError("provider sign-in state unknown")
@@ -266,9 +281,15 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, loca
             or not isinstance(provider.get("model"), str) or not provider["model"].strip()):
         raise ValueError("provider active login is unverified")
     windows = quota.get("windows") if builtin else quota["windows"]
+    if provider_path:
+        for entry in (quota, provider):
+            if entry.get("credential_expires_at") is not None:
+                deadline = min(deadline, timestamp(entry["credential_expires_at"]))
+        if deadline <= now:
+            raise ValueError("credential expired")
     summary = {}
     if include_quota and provider.get("auth_verified") is True and provider.get("model_verified") is True:
-        summary = _quota_summary(windows, min(times), min(times) + ttl, now)
+        summary = _quota_summary(windows, min(quota_times), deadline, now)
     if quota["status"] in ("capped", "exhausted"):
         raise PoolUnavailable("pool " + quota["status"], pool, provider, quota=summary, local_limit=local_slots)
     if builtin and not windows:
@@ -285,7 +306,7 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, loca
     if not builtin and (type(slots) is not int or slots < 1):
         raise ValueError("missing measured pool capacity")
     resets = []
-    if not windows:
+    if not windows and not provider_path:
         # Some providers expose login state only, no quota readout. Admission
         # then rests on verified auth/model plus a fresh observation; no
         # quota percentage is invented. A known credential expiry bounds
@@ -298,7 +319,7 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, loca
             if resets[0] <= now:
                 raise ValueError("credential expired")
         else:
-            resets.append(min(times) + ttl)
+            resets.append(deadline)
     for window in windows:
         pct = window["pct_remaining"]
         reset = timestamp(window["resets_at"])
@@ -307,8 +328,8 @@ def read(path, pool, ttl, now=None, provider_path=None, *, dedicated=False, loca
         if window["status"] != "ok" or not number(pct) or not 0 < pct <= 100 or reset <= now:
             raise ValueError("unknown or expired quota window")
         resets.append(reset)
-    if local_slots is not None:
-        resets.append(min(times) + ttl)
+    if local_slots is not None or provider_path:
+        resets.append(deadline)
     result = dict(id=pool, at=min(times), until=min(resets), verified=True,
                   free=DEDICATED_LIMIT if dedicated else local_slots or slots,
                   harness=provider["harness"], model=provider["model"], **summary)
