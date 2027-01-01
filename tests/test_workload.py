@@ -15,7 +15,9 @@ class MemoryHistory(unittest.TestCase):
         job = dict(self.job, kind="coding", mib=512, heavy=False, replayable=False)
         task = self.store.submit(job)
         attempt = self.reserve(task)
+        unit = scope.unit(attempt["run"])
         data = dict(admitted=True, entered=True, run=attempt["run"], limits=scope.limits(512), ended=self.now,
+                    unit=unit, cgroup="/user/" + unit,
                     code=137 if failure else 0, peak_bytes=peak * scope.MIB, memory_events=dict(oom_kill=int(bool(failure))),
                     output="private") | patch
         self.store.finish(attempt, failure=failure, evidence=data)
@@ -28,6 +30,10 @@ class MemoryHistory(unittest.TestCase):
         self.finish(failure="oom")
         self.finish(run="wrong")
         self.finish(limits=scope.limits(1024))
+        self.finish(limits={"memory.max": 512*scope.MIB})
+        self.finish(cgroup="/other")
+        self.finish(ended=self.now + 3600)
+        self.finish(unit=scope.unit("f"*32))
         self.finish(entered=False)
         self.finish(memory_events={})
         self.finish(memory_events={"oom_kill": False})
@@ -48,6 +54,25 @@ class MemoryHistory(unittest.TestCase):
         self.assertFalse(workload.observe(self.store.db, dict(heavy=True), 512, self.now))
         self.assertFalse(workload.observe(self.store.db, {}, 1024, self.now))
         self.assertFalse(workload.observe(self.store.db, {}, 512, self.now + workload.MAX_AGE + 1))
+
+    def test_early_completion_counts_once_only_after_a_matched_exit(self):
+        for _ in range(4):
+            self.finish()
+        task = self.store.submit(dict(self.job, kind="coding", mib=512, replayable=False))
+        attempt = self.reserve(task)
+        run = attempt["run"]
+        unit = scope.unit(run)
+        proof = dict(run=run, unit=unit, cgroup="/user/" + unit, limits=scope.limits(512),
+                     entered=True, admitted=True, answer=42)
+        self.store.finish(attempt, evidence=proof, draining=True)
+        self.assertFalse(workload.observe(self.store.db, {}, 512, self.now))
+        self.store.release(run, dict(ended=self.now, code=137, peak_bytes=512*scope.MIB,
+                                     memory_events=dict(oom_kill=1)))
+        self.store.release(run, dict(ended=self.now, code=0, peak_bytes=32*scope.MIB,
+                                     memory_events=dict(oom_kill=0)))
+        summary = workload.observe(self.store.db, {}, 512, self.now)["memory_history"]
+        self.assertEqual((summary["completed"], summary["oom"]), (4, 1))
+        self.assertEqual(self.store.get(task)["state"], "succeeded")
 
     def test_malformed_and_mismatched_history_never_affects_scoring(self):
         values = dict(kind="coding", heavy=False, observed_at=self.now, mib=512, completed=6, oom=2, p90_mib=200)

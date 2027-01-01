@@ -1,9 +1,10 @@
 """Advisory memory history for a single workload class, never an admission grant."""
 from __future__ import annotations
 
+import json
 import sqlite3
 
-from . import pressure, resources
+from . import pressure, resources, scope
 
 
 MAX_AGE = 30 * 86400
@@ -18,31 +19,39 @@ def observe(db, order, mib, now):
         return {}
     try:
         rows = db.execute("""
-            SELECT a.failure, json_extract(a.evidence, '$.memory_events.oom_kill'),
-                   json_extract(a.evidence, '$.peak_bytes'), json_extract(a.evidence, '$.code')
-              FROM (SELECT task, run, failure, finished, mib, evidence
+            SELECT a.run, a.failure, json_extract(a.evidence,
+                      '$.run', '$.admitted', '$.entered', '$.unit', '$.cgroup', '$.limits'),
+                   CASE WHEN json_type(a.evidence, '$.drain_exit') IS NULL
+                        THEN json_extract(a.evidence, '$.ended', '$.code', '$.peak_bytes', '$.memory_events.oom_kill')
+                        ELSE json_extract(a.evidence, '$.drain_exit.ended', '$.drain_exit.code',
+                                          '$.drain_exit.peak_bytes', '$.drain_exit.memory_events.oom_kill') END
+              FROM (SELECT task, run, failure, finished, mib, evidence, sample
                       FROM attempt ORDER BY rowid DESC LIMIT ?) a JOIN task t ON a.task=t.id
              WHERE a.finished BETWEEN ? AND ? AND a.mib=? AND json_extract(t.job,'$.kind')=?
                AND coalesce(json_extract(t.job,'$.heavy'),0)=?
                AND (a.failure='oom' OR (a.failure IS NULL AND t.state='succeeded'))
-               AND json_extract(a.evidence,'$.run')=a.run
-               AND json_type(a.evidence,'$.admitted')='true'
-               AND json_type(a.evidence,'$.entered')='true'
-               AND json_type(a.evidence,'$.ended') IN ('integer','real')
-               AND json_extract(a.evidence,'$.ended')>0
-               AND json_type(a.evidence,'$.code')='integer'
-               AND json_extract(a.evidence,'$.limits."memory.max"')=a.mib*1048576
-               AND json_type(a.evidence,'$.memory_events.oom_kill')='integer'
-               AND json_type(a.evidence,'$.peak_bytes')='integer'
+               AND t.state NOT IN ('cancelled','moved')
+               AND coalesce(json_extract(a.sample,'$.os'),'Linux')='Linux'
+               AND NOT EXISTS (SELECT 1 FROM draining d WHERE d.run=a.run)
              """, (pressure.HISTORY, now - MAX_AGE, now, mib, kind, heavy))
         kills, peaks = 0, []
-        for failure, oom, peak, code in rows:
-            if not resources._value(oom) or not resources._value(peak) or not peak:
+        for run, failure, proof, counters in rows:
+            try:
+                fields = ("run", "admitted", "entered", "unit", "cgroup", "limits")
+                if not scope.matches(dict(zip(fields, json.loads(proof), strict=True)), run, mib):
+                    continue
+                ended, code, peak, oom = json.loads(counters)
+            except (TypeError, ValueError, RecursionError):
+                continue
+            if (not resources._value(ended) or not now - MAX_AGE <= ended <= now + 15 or not ended
+                    or type(code) is not int or not -255 <= code <= 255
+                    or type(oom) is not int or not resources._value(oom)
+                    or type(peak) is not int or not resources._value(peak) or not peak):
                 continue
             if failure == "oom" or oom:
                 kills += 1
-            elif code == 0 and peak <= mib * 1048576:
-                peaks.append((peak + 1048575) // 1048576)
+            elif code == 0 and peak <= mib * scope.MIB:
+                peaks.append((peak + scope.MIB - 1) // scope.MIB)
     except sqlite3.Error:
         return {}  # Historical samples are optional, including on older stores.
     if len(peaks) + kills < MIN_SAMPLES:
