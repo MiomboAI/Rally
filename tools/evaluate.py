@@ -322,7 +322,12 @@ def sender_inbox(root):
         require(not partial["ready"] and "node-a" in partial["unavailable"], "outage mistaken for an empty inbox")
         require(store.finish(attempt) and inbox.inspect(*first)["items"][0]["state"] == "succeeded",
                 "review lost on completion")
-    return dict(early_review=True, private_to_sender=True, partial_reported=True, attempts=1)
+        inbox.inspect(*first, ack=task)
+        archived, = inbox.inspect(*first, archived=True)["items"]
+        require(archived["id"] == task and not inbox.inspect(*first)["items"]
+                and not inbox.inspect(*other, archived=True)["items"] and len(store.history(task)) == 1,
+                "acknowledging a review changed its history or visibility")
+    return dict(early_review=True, private_to_sender=True, partial_reported=True, local_archive=True, attempts=1)
 
 
 def resource_signals(root):

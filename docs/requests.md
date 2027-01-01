@@ -325,6 +325,22 @@ keep that sender's private acceptance record. If the command includes
 with `--answer-stdin`. An answered question disappears from the index.
 A new revision supersedes the previous one there.
 
+After reviewing a failed or successful task, acknowledge it once on the
+original sender. Use the task ID shown in the row’s next command.
+
+```sh
+rally inbox --ack "$task_id"
+rally inbox --archived --human
+rally inbox --archived --project sample --target node-a --human
+```
+
+The sender checks that the worker confirms the task has exited, then
+saves a small marker in its private mailbox. Repeating the command is
+safe. Only that attempt leaves the default view. Active and held work
+stays visible. The archive uses the same filters and paging as the
+inbox and still needs the worker online. `rally status`, `rally list --all`
+and result access are unchanged.
+
 JSON version 1 returns `items`, `sender`, `unavailable`, `before` and
 `ready`. An item includes its worker, task ID, original job ID, project,
 generation, state, creation time and topic. No prompt, answer, review,

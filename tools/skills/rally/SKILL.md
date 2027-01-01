@@ -46,6 +46,8 @@ for the bundled guide and `rally submit --help` for supported settings.
   task running. Fetch a returned file with `rally result "$task_id" --output "$new_file"`.
 - **Follow up.** Use `rally inbox --human` on the original sender for
   questions and results. Check `unavailable` and continue with `--before`.
+  Only on request, archive a reviewed outcome with `rally inbox --ack "$task_id"`.
+  Find it again with `rally inbox --archived --human`.
   Read `activity` alongside the actual task state. Silence never proves exit.
   Use `rally load --human` to distinguish host limits from sustained pressure.
   `rally verify --workers` checks receivers only, with separate read access.
