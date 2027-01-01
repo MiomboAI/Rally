@@ -170,6 +170,17 @@ class PeerIdentity(unittest.TestCase):
             with patch.object(mesh, "Mesh", return_value=network):
                 with self.assertRaisesRegex(ValueError, "initiator-only"):
                     peer.serve(dict(cfg, node={"role": "worker"}), root)
+
+    def test_receiver_rechecks_roster_after_taking_lock(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(peer.os, "umask"), \
+                patch.object(peer, "deliver") as deliver:
+            root = Path(tmp).resolve()
+            path = root / "config.json"
+            config = dict(members={"laptop-a": key()}, workers=[])
+            path.write_text(json.dumps(dict(config, interval=30)))
+            with self.assertRaisesRegex(ValueError, "Roster changed"):
+                peer.serve(config, root, config_path=path)
+            deliver.assert_not_called()
             self.assertFalse((root / "peer.sqlite").exists())
 
 

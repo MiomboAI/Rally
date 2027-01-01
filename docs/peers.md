@@ -37,6 +37,40 @@ The installer leaves shell files, rosters and agent instructions alone.
   this checkout. For an older custom Rally wrapper, inspect it and move it
   to a backup before installing. The installer preserves unrelated files.
 
+### Check and switch an existing installation
+
+From a clean checkout of the reviewed revision, run the following as the
+owner of an existing standalone installation with the default private
+roster. A preview reads local state and Git. It makes no network requests
+and never stages files or starts services.
+
+```sh
+tools/rally upgrade --check --human
+tools/rally upgrade --apply "$plan" --human
+```
+
+Use the full plan value printed by the preview. For a different working
+directory, pass `--checkout /path/to/checkout` to both commands. The same
+workflow accepts `--rollback "$previous"` for a verified installed revision.
+The normal upgrade must fast-forward the current CLI. The plan binds the
+local owner, checkout, installed and selected commits, and exact roster.
+
+An active receiver, managed service overrides or a native worker require
+the corresponding [receiver](#run-the-worker-receiver),
+[managed](rollout.md) or [native](native-macos.md) procedure. The command
+never stops a service or session. It can switch an idle standalone Linux
+worker or an initiator's CLI. Apply verifies the previous and staged
+release, imports the candidate against the local roster offline, then
+switches the CLI and the worker launcher pin under the receiver lock.
+It checks the selected command again. On an activation error it restores
+unchanged, owned pins and checks the previous installation. If another
+writer changed either value, inspect both before starting the receiver.
+An interrupted process or power loss also requires checking both pins.
+Older releases remain available. Verify service health after startup with
+`rally verify --fleet --human` on an inventory-authorized peer.
+
+### Switch the CLI independently
+
 To switch the CLI, run `python3 -I tools/install.py --upgrade` from a clean
 checkout of the desired revision. Save the returned `previous` commit ID.
 To switch back, set `previous` to that full ID and use a checkout that

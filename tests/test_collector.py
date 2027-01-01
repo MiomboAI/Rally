@@ -307,6 +307,7 @@ for line in sys.stdin:
             for enabled in (False, True):
                 start.reset_mock()
                 config = self.config | {"recover_login": enabled}
+                self.config_path.write_text(json.dumps(config))
                 peer.serve(config, self.home, config_path=self.config_path)
                 calls = [call.kwargs for call in start.call_args_list if call.kwargs["target"] is collector.recover]
                 expected = [dict(target=collector.recover, args=(config, self.config_path), daemon=True)]

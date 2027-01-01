@@ -22,16 +22,16 @@ sys.path.insert(0, str(ROOT / "tools"))
 import release
 
 
-def source(rollback):
+def source(rollback, *, checkout=ROOT):
     if sys.version_info < (3, 11) or platform.system() not in ("Linux", "Darwin"):
         raise ValueError("Use Python 3.11+ on Linux or macOS.")
-    if not (ROOT / ".git").exists() or not shutil.which("git"):
+    if not (checkout / ".git").exists() or not shutil.which("git"):
         raise ValueError("Install from a Git checkout with git on PATH. For a preview use tools/rally dashboard --demo.")
     for name in list(os.environ):
         if name.startswith("GIT_"):
             del os.environ[name]
     os.environ.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
-    os.chdir(ROOT)
+    os.chdir(checkout)
     head = release.git("rev-parse", "HEAD").decode().strip()
     if not re.fullmatch("[0-9a-f]{40}", head):
         raise ValueError("Expected a Git checkout with a full commit ID.")
@@ -40,7 +40,7 @@ def source(rollback):
         first = changes.decode(errors="replace").splitlines()[0]
         raise ValueError(f"Local changes ({first}). Install from a clean revision.")
     files = release.manifest(head)
-    release.verify(ROOT, files)
+    release.verify(checkout, files)
     if rollback is not None:
         if not re.fullmatch("[0-9a-f]{40}", rollback):
             raise ValueError("Use the full 40-character previous commit ID for --rollback.")

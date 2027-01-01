@@ -513,6 +513,8 @@ def serve(config, root, *, config_path=None):
     if root.resolve() != root or root.stat().st_mode & 0o077 or root.stat().st_uid != os.geteuid():
         raise ValueError("expected private local state")
     with supervision.exclusive(root):
+        if config_path is not None and mesh.registry(config_path) != config:
+            raise ValueError("Roster changed while starting the receiver. Restart with the current pins.")
         if not config.get("node"):
             # CLI-only peers may optionally keep their outbox retrying. They
             # never bind a port, run admission or create an execution store.
