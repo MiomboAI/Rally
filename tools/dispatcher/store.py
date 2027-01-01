@@ -122,8 +122,13 @@ class Store:
                 attempt["workspace"] = targets.get(attempt["machine"])
         return attempts
 
-    def release(self, run):
-        self.db.execute("DELETE FROM draining WHERE run=?", (run,))
+    def release(self, run, final=None):
+        with self.write():
+            removed = self.db.execute("DELETE FROM draining WHERE run=?", (run,)).rowcount
+            if removed and final:
+                # An accepted early proof has its own immutable code and time.
+                self.db.execute("""UPDATE attempt SET evidence=json_set(evidence,'$.drain_exit',json(?))
+                                WHERE run=? AND finished IS NOT NULL""", (json.dumps(final), run))
 
     def park(self, task, reason):
         with self.write():
@@ -320,9 +325,10 @@ class Store:
         return self.db.execute("""UPDATE task SET state='cancelled'
             WHERE id=? AND state IN ('queued','running')""", (task,)).rowcount == 1
 
-    def retired(self, attempt):
+    def retired(self, attempt, final=None):
         with self.write():
             if self.get(attempt["task"])["state"] == "cancelled":
-                self.db.execute("""UPDATE attempt SET finished=?,failure='cancelled'
-                    WHERE run=? AND task=? AND finished IS NULL""",
-                                (self.clock(), attempt["run"], attempt["task"]))
+                self.db.execute("""UPDATE attempt SET finished=?,failure='cancelled',evidence=?
+                    WHERE run=? AND task=? AND generation=? AND finished IS NULL""",
+                                (self.clock(), json.dumps(final) if final else None, attempt["run"],
+                                 attempt["task"], attempt["generation"]))

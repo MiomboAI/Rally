@@ -98,3 +98,10 @@ class PressureTests(unittest.TestCase):
         self.assertNotIn("memory", report)
         with self.assertRaises(ValueError):
             pressure._public(dict(report, oom=1))
+
+    def test_invalid_counter_is_not_a_zero(self):
+        for val in (False, -1, 0.5, 2**65, float("inf"), None):
+            status = dict(ended=23, code=0, memory_events=dict(oom_kill=val), peak_bytes=val)
+            self.assertEqual(pressure.exit_sample(status), dict(ended=23, code=0))
+            self.assertIsNone(pressure.exit_sample(dict(status, ended=0)))
+            self.assertIsNone(pressure.exit_sample(dict(status, code=True)))

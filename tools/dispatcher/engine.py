@@ -189,13 +189,16 @@ class Engine:
                 raise ValueError("incomplete native exit evidence")
         if status.get("unknown"):
             raise Unverified("worker has no scope status for the original run")
-        if attempt.get("finished") is not None:
+        if attempt.get("finished") is not None or row["state"] == "cancelled":
             if status.get("ended"):
-                self.store.release(run)
-            return
-        if row["state"] == "cancelled":
-            if status.get("ended"):
-                self.store.retired(attempt)
+                # Cancellation fences output immediately. Only a matched exit
+                # can supply measurements, independent of the release decision.
+                final = (pressure.exit_sample(status)
+                         if scope.matches(status, run, attempt["mib"], sample) else None)
+                if attempt.get("finished") is not None:
+                    self.store.release(run, final)
+                else:
+                    self.store.retired(attempt, final)
             return
         key = "launch/" + str(attempt["generation"])
         self.store.acknowledge(attempt, key, attempt["run"])

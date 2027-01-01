@@ -13,6 +13,22 @@ HISTORY = 256
 KINDS = {"coding", "review", "build", "compile", "test"}
 
 
+def exit_sample(status):
+    """Keep only final counters from an independently verified reservation."""
+    ended, code = status.get("ended"), status.get("code")
+    if not resources._value(ended) or not ended or type(code) is not int or not -255 <= code <= 255:
+        return None
+    result = dict(ended=ended, code=code)
+    peak, events = status.get("peak_bytes"), status.get("memory_events")
+    if type(peak) is int and resources._value(peak):
+        result["peak_bytes"] = peak
+    if isinstance(events, dict):
+        killed = events.get("oom_kill")
+        if type(killed) is int and resources._value(killed):
+            result["memory_events"] = dict(oom_kill=killed)
+    return result
+
+
 class Window:
     """Two prior probes at least 15 seconds apart plus the current one."""
     def __init__(self):
@@ -63,8 +79,9 @@ def summarize(db):
         SELECT json_extract(t.job,'$.kind'), json_extract(t.job,'$.heavy'), a.mib,
                a.generation, a.started, t.created, a.finished, a.failure,
                json_extract(a.sample,'$.cpu_pressure_pct'), json_extract(a.sample,'$.memory_pressure_pct'),
-               json_extract(a.sample,'$.shadow_at'), json_extract(a.evidence,'$.peak_bytes'),
-               json_extract(a.evidence,'$.memory_events.oom_kill')
+               json_extract(a.sample,'$.shadow_at'),
+               json_extract(coalesce(json_extract(a.evidence,'$.drain_exit'), a.evidence),'$.peak_bytes'),
+               json_extract(coalesce(json_extract(a.evidence,'$.drain_exit'), a.evidence),'$.memory_events.oom_kill')
         FROM attempt a JOIN task t ON a.task=t.id ORDER BY a.rowid DESC LIMIT ?""", (HISTORY,))
     groups = defaultdict(list)
     for kind, heavy, mib, gen, started, created, finished, failure, cpu, mem, shadow, peak, oom in rows:

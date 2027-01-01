@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.dispatcher import peer, scope, worker
+from tools.dispatcher import peer, pressure, scope, worker
 from tools.dispatcher.engine import Engine, LAUNCH_GRACE, Unverified
 from tools.dispatcher.store import Store
 
@@ -111,6 +111,53 @@ class Liveness(unittest.TestCase):
         self.observe()
         self.assertFalse(self.store.active())
         self.assertEqual(self.store.get(self.task)["state"], "cancelled")
+
+    def final_status(self, **changes):
+        self.engine.routes.request = lambda *args: dict(
+            run=self.run, unit=scope.unit(self.run), cgroup=str(self.group),
+            admitted=True, entered=True, limits=scope.limits(256), ended=450, code=0,
+            peak_bytes=7 * scope.MIB, memory_events=dict(oom_kill=0, low=9),
+            output="private", saved="private", answer=42, scope_populated=False) | changes
+
+    def test_cancelled_measurements_are_final_private_and_idempotent(self):
+        self.store.cancel(self.task)
+        self.final_status(scope_populated=True)
+        self.held()
+        self.final_status()
+        self.observe()
+        self.assertFalse(self.store.active())
+        self.assertEqual(self.store.get(self.task)["state"], "cancelled")
+        self.assertIsNone(self.store.get(self.task)["result"])
+        self.store.retired(self.attempt, dict(code=9))
+        entry, = self.store.history(self.task)
+        self.assertEqual(entry["failure"], "cancelled")
+        self.assertEqual(json.loads(entry["evidence"]), dict(
+            ended=450, code=0, peak_bytes=7 * scope.MIB, memory_events=dict(oom_kill=0)))
+        row, = pressure.summarize(self.store.db)
+        self.assertEqual((row["oom_observed"], row["oom"], row["peak_mib"]), (1, 0, 7))
+
+    def test_exit_counters_require_matching_scope(self):
+        self.store.cancel(self.task)
+        self.final_status(limits=scope.limits(512))
+        self.observe()
+        self.assertIsNone(self.store.history(self.task)[0]["evidence"])
+        self.assertFalse(self.store.active())
+
+    def test_drained_proof_preserves_earlier_verification(self):
+        self.store.acknowledge(self.attempt, "launch/1", self.run)
+        self.store.finish(self.attempt, evidence=dict(answer=42), draining=True)
+        self.attempt, = self.store.active()
+        self.final_status(memory_events={"oom_kill": 1}, code=137)
+        self.observe()
+        self.assertFalse(self.store.active())
+        self.assertEqual(self.store.get(self.task)["state"], "succeeded")
+        evidence = json.loads(self.store.history(self.task)[0]["evidence"])
+        final = evidence.pop("drain_exit")
+        self.assertEqual(evidence, dict(answer=42))
+        self.assertEqual((final["code"], final["memory_events"]["oom_kill"]), (137, 1))
+        self.assertNotIn("output", final)
+        summary, = pressure.summarize(self.store.db)
+        self.assertEqual((summary["oom_observed"], summary["oom"]), (1, 1))
 
     def test_local_live_cancellation_skips_spawn_but_only_full_evidence_releases(self):
         local = peer.LocalRoutes.__new__(peer.LocalRoutes)
