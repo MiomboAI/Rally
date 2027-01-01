@@ -66,7 +66,18 @@ For a single dedicated Codex login, see the [reference collector](../../docs/col
 The following contract covers external meters, including shared pools.
 Include `windows` even when the provider reports no windows (`[]`).
 Set `node.ttl` for admission and the top-level `provider_ttl` for model
-discovery (default 90 seconds). Keep observations current for both.
+discovery (default 90 seconds). With separate files, quota stays valid for
+at most `node.ttl` seconds. Login and model evidence expires at the
+shorter of the two lifetimes. Verification and admission use the same
+deadlines. Check the account on both sources. Refreshing one file never
+renews the other. Preserve each pool's original `observed_at` when
+rewriting a file with observations from different times.
+
+For example, a quota observed at 10:00 with a one-hour lifetime and a
+login verified at 10:42 with a five-minute lifetime permit a decision
+only until 10:47. A credential expiry or a quota reset can shorten that
+interval. A confirmed zero stays blocked, and an expired reading
+requires a new observation.
 
 [The example cache](../../templates/dispatcher.example-cache.json) has
 deliberately expired synthetic times. The private collector atomically
