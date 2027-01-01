@@ -78,6 +78,13 @@ A failed observation, sign-out or changing account still exits nonzero.
 Always run the other checks and combine their exit codes afterwards.
 Plain `rally collect` keeps its existing readiness exit status.
 
+If receiver recovery is already collecting, a scheduled measurement waits
+up to 23 seconds for the exclusive lock. It checks the directory and
+roster again and takes its own reading. A timeout or a changed roster
+fails the check. An earlier successful reading cannot satisfy it.
+Manual collection and receiver recovery still return immediately on
+contention. A running watcher keeps its lock.
+
 On an opted-in receiver, concurrent placement checks can share one local
 refresh of a missing or stale active-login reading. Each caller waits up to
 one second. The collector checks the private roster and lock again. A

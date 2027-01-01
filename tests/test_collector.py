@@ -424,6 +424,82 @@ for line in sys.stdin:
         with contextlib.redirect_stdout(StringIO()), patch.object(collector, "probe", side_effect=ValueError()):
             self.assertEqual(collector.run(self.config, self.config_path, watch=False, measurement=True), 1)
 
+    def hold_collector_lock(self):
+        lock = os.open(self.home, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, lock)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return lock
+
+    def test_scheduled_reading_waits_for_recovery_then_measures_under_the_lock(self):
+        self.activate(recover_login=True)
+        lock = self.hold_collector_lock()
+
+        def measure(directory):
+            self.assertEqual(directory, self.home)
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return dict(harness=collector.HARNESS, auth_state="signed_in", auth_verified=True,
+                        model_verified=True, model="sample", status="exhausted",
+                        windows=[dict(status="exhausted", pct_remaining=0, resets_at=time.time()+900)])
+
+        with (patch.object(time, "sleep", side_effect=lambda _: fcntl.flock(lock, fcntl.LOCK_UN)) as wait,
+              patch.object(collector, "probe", side_effect=measure) as probe,
+              contextlib.redirect_stdout(StringIO()) as out):
+            self.assertEqual(collector.run(self.config, self.config_path, watch=False, measurement=True), 0)
+        wait.assert_called_once()
+        probe.assert_called_once()
+        result = json.loads(out.getvalue())
+        self.assertTrue(result["measured"])
+        self.assertFalse(result["ok"])
+        with self.assertRaisesRegex(meter.PoolUnavailable, "exhausted"):
+            meter.configured(self.config, "pool-a", 90)
+
+    def test_scheduled_wait_is_bounded_and_never_reports_a_previous_success(self):
+        self.activate(recover_login=True)
+        self.assertTrue(self.invoke()["ok"])
+        earlier = self.path.read_bytes()
+        with (collector.refresh.locked(self.home), patch.object(collector, "probe") as probe,
+              patch.object(time, "sleep") as wait, contextlib.redirect_stdout(StringIO()) as out):
+            for options in (dict(watch=False), dict(watch=True), dict(watch=False, recovery=True)):
+                with self.assertRaisesRegex(ValueError, "Another collector"):
+                    collector.run(self.config, self.config_path, **options)
+            wait.assert_not_called()
+            with (patch.object(time, "monotonic", side_effect=[0, 0, 60]),
+                  self.assertRaisesRegex(ValueError, "Another collector")):
+                collector.run(self.config, self.config_path, watch=False, measurement=True)
+            wait.assert_called_once()
+            probe.assert_not_called()
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(self.path.read_bytes(), earlier)
+
+    def test_scheduled_wait_rechecks_the_saved_roster_before_probing(self):
+        self.activate(recover_login=True)
+        lock = self.hold_collector_lock()
+
+        def change(_):
+            self.config_path.write_text(json.dumps(dict(self.config, recover_login=False)))
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+        with (patch.object(time, "sleep", side_effect=change), patch.object(collector, "probe") as probe,
+              self.assertRaisesRegex(ValueError, "roster changed")):
+            collector.run(self.config, self.config_path, watch=False, measurement=True)
+        probe.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_scheduled_wait_rechecks_directory_permissions(self):
+        self.activate(recover_login=True)
+        lock = self.hold_collector_lock()
+
+        def change(_):
+            self.home.chmod(0o755)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+        with (patch.object(time, "sleep", side_effect=change), patch.object(collector, "probe") as probe,
+              self.assertRaisesRegex(ValueError, "directory changed")):
+            collector.run(self.config, self.config_path, watch=False, measurement=True)
+        probe.assert_not_called()
+        self.assertFalse(self.path.exists())
+
     def test_demand_refresh_joins_bursts_and_preserves_siblings_and_host_age(self):
         import threading
         from concurrent.futures import ThreadPoolExecutor
