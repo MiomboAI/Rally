@@ -12,7 +12,7 @@ import time
 import traceback
 
 from . import (amend, client, collector, currency, desktop, glm, intake, mailbox, mesh, meter, orders, packets, preflight, provider_wait, record,
-               reassignment, rebalance, resources, scope, setup_cli, supervision, sync, wire, workload)
+               queue_reasons, reassignment, rebalance, resources, scope, setup_cli, supervision, sync, wire, workload)
 from .engine import Engine
 from .routes import Routes
 from .placement import check_capabilities, load_blocker, occupied_sessions, pending_mib, pool_blocker, rank, session_limit
@@ -244,7 +244,7 @@ def snapshot(store, name, report, node, default_mib=1024):
         # Keep the human load summary for single-provider workers. Placement
         # consults the requested harness, even on an all-unavailable worker.
         blocker = next(iter(provider_blockers.values()))
-    return dict(machine=name, at=sample.get("at"), state=state, occupied=used, slots=slots,
+    row = dict(machine=name, at=sample.get("at"), state=state, occupied=used, slots=slots,
                 maintenance=report.get("maintenance", {}),
                 launcher_revision=launcher_revision(node),
                 probe_until=sample["at"] + node["ttl"] if fresh else None,
@@ -264,6 +264,7 @@ def snapshot(store, name, report, node, default_mib=1024):
                 current=sample.get("harness_versions", {}), latest=sample.get("harness_latest", {}),
                 updates=report.get("harness_updates", {}).get(name, {}),
                 **resources.drains(active), **resources.public_sample(sample))
+    return dict(row, host_gate=resources.host_gate(row, now=now))
 
 
 class Destination:
@@ -331,9 +332,12 @@ class Destination:
         if problem := checkout_problem(node, job):
             reasons.append(problem)
         if reasons:
+            checked = store.clock()
             return dict(blocker=", ".join(reasons), rejected={self.name: reasons},
+                        reason_codes=list(dict.fromkeys(map(queue_reasons.code, reasons))),
+                        checked_at=checked, blocked_since=checked,
                         fallback="retrying placement on the selected worker each cycle",
-                        **provider_wait.queued(job, samples.get(self.name, {}), reasons, store.clock()))
+                        **provider_wait.queued(job, samples.get(self.name, {}), reasons, checked))
         return {}
 
     def accept(self, source, request):

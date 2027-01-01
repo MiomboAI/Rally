@@ -98,7 +98,7 @@ h3{font-size:14px;letter-spacing:-.1px}
 .detail-title .stale{margin-left:auto}
 .pill.busy,.pill.checking,.pill.starting,.badge{background:var(--tint);color:var(--accent)}
 .pill.running,.pill.idle,.pill.succeeded,.badge.green{color:var(--good);background:var(--good-bg)}
-.pill.queued,.pill.full,.pill.blocked,.badge.amber{color:var(--warn);background:var(--warn-bg)}
+.pill.waiting,.pill.queued,.pill.full,.pill.blocked,.pill.needs_action,.badge.amber{color:var(--warn);background:var(--warn-bg)}
 .pill.failed,.pill.offline,.pill.held{color:var(--bad);background:var(--bad-bg)}
 .badge.violet{color:var(--purple);background:var(--purple-bg)}
 .badge{width:36px;height:36px;flex:none;border-radius:10px;display:grid;place-items:center}

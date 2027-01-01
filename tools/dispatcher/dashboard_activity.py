@@ -160,7 +160,7 @@ class Activity:
                     if action == "load":
                         row.update(state="offline", unreachable=True, reason=reason, stale_at=last.received)
                 elif action == "load":
-                    row = public_machine(last.row)
+                    row = public_machine(dict(last.row, stale_at=last.received))
                     row.pop("terminal_stream", None)
                     row["stale_at"] = last.received
                     data["machines"][name] = row

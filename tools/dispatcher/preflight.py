@@ -196,6 +196,8 @@ def assess(load, order, floor_mib=0, *, now=None):
             workers[name]["memory_history"] = history
         if info := provider_wait.details(diagnostics, current, row, harness, now=now):
             workers[name]["provider_wait"] = info
+    for worker in workers.values():
+        worker["guidance"] = queue_reasons.guidance(worker, now=now)
     target = min(eligible, key=eligible.get) if eligible else None
     report = dict(ready=bool(target and workers[target]["ready"]), target=target,
                   selection=_selection(eligible, target, order.get("target") == target),

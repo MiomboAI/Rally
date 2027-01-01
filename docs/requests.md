@@ -72,7 +72,7 @@ next candidate in the actual ranking.
 | `ready` | All checks passed here while the next candidate was waiting. |
 | `provider` | Both workers were waiting. This one had provider capacity. |
 | `capacity` | This worker passed the local resource checks. |
-| `headroom` | The combined resource and quota score favored this worker. |
+| `headroom` | The combined resource, quota and memory history score favored this worker. |
 | `queue_depth`, `sessions`, `load` | A shorter queue, fewer occupied slots or lower reported load broke the tie. |
 | `name` | The measured factors tied. Rally used the worker name. |
 
@@ -105,6 +105,61 @@ New workers can include the same field in the initial receipt. A receipt
 records acceptance, so use task status for later changes. Where supplied,
 `retry_at` is the earliest retry time in Unix seconds. It cannot predict
 when execution will start. Never calculate a start time from queue depth.
+
+### Read the next step
+
+Each preview worker, current task and new acceptance can include
+`guidance`. The CLI and the admin dashboard use the same projection.
+For example, a queued order targeting an old checkout link may return
+
+```json
+{
+  "state": "queued",
+  "reason_codes": ["project_link"],
+  "guidance": {
+    "version": 1, "state": "needs_action", "actor": "sender",
+    "action": "check_project", "reason": "project_link",
+    "next": "Check the current project and repository on the sending device."
+  }
+}
+```
+
+| Version 1 guidance state | Meaning |
+| --- | --- |
+| `ready` | Preview passed. The worker still checks the submitted order. |
+| `waiting` | Rally will retry a queued task as capacity, workspace or preparation allows. |
+| `checking` | Evidence is missing, expired or awaiting verification. |
+| `needs_action` | The sender or worker owner should inspect a setting, resource or held order. |
+| `running`, `complete`, `failed`, `cancelled` | Current task outcome. Check `draining` separately for slots still held. |
+
+`actor` is `rally`, `sender`, `worker_owner` or `none`. The optional
+primary `reason` selects one of the codes above. Check all the codes for
+independent blockers. Clients can localize `action` or show the plain
+text in `next`. With an unknown version or missing fields, fall back to
+the task state and known reason codes. Use the original task state,
+verification and permissions for operations. Guidance never authorizes
+dispatch, editing an order, a retry from the sender or terminal access.
+Previewing alone does not schedule any retries.
+
+When available, `blocked_since` and `checked_at` are the first and most
+recent observations of the current blocker in Unix seconds. An unavailable
+checkout is checked after 15 seconds, doubling to a maximum of five
+minutes. Correcting that order makes it eligible for an immediate check.
+
+### How memory history affects placement
+
+Eligible Linux workers can include a `memory_history` summary for the same
+work kind, heavy flag and requested MiB. Rally looks at the last 256 local
+attempts within 30 days and requires at least five matching observations
+with verified resource limits and exit counters. The summary counts
+successful completions and out-of-memory events. Five successful samples
+also yield a 90th-percentile peak in MiB. The sender ignores summaries
+older than two minutes and summaries from expired probes.
+
+After at least two out-of-memory events, the observed failure fraction
+adds at most 0.25 to that worker's placement cost, including in batch
+planning. The score never changes a worker limit, memory budget, model,
+mode or pinned destination. Missing history has zero cost.
 
 ### Understand a provider wait
 
@@ -398,6 +453,14 @@ resubmits the original order. A successful response lists task IDs,
 cancelled IDs and any still draining when the worker confirmed.
 
 ## Fleet visibility
+
+`rally load --human` separates activity from the host gate. An idle
+worker can already be at its load limit. A busy worker can have spare
+capacity. JSON `host_gate.state` is `open`, `blocked`, `checking` or
+`initiator-only`. The host checks load, occupied sessions and enough free
+memory for the smallest supported task. Use `preflight` for the actual
+budget, provider, project and settings. An open host gate alone never
+guarantees execution.
 
 For a quick summary, append `--human` to `load`, `list`, `status` or `wait`.
 The default JSON contains the complete reply. With `--human`, `wait` also

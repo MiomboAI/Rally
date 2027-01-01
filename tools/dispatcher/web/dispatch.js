@@ -87,7 +87,7 @@ const taskDispatch = (() => {
     const quota = pools?.length===1 ? resources.quota(machine,pools[0]) : "—";
     const comparison = rows.map(([name,worker]) =>
       '<div class="dispatch-worker"><strong>'+esc(name)+'</strong><span class="sub">'+
-      esc(worker.ready?"Ready":worker.reasons.join(" · ") || "Unavailable")+'</span></div>'
+      esc(worker.ready?"Ready":[...worker.reasons,worker.guidance?.next].filter(Boolean).join(" · ") || "Unavailable")+'</span></div>'
     ).join("");
     const evidence = [
       ["Agent",harness && titleCase(harness)],["Model",model],

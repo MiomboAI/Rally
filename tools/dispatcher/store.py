@@ -10,7 +10,7 @@ import sqlite3
 import time
 import uuid
 
-from . import pressure, provider_wait
+from . import pressure, provider_wait, queue_reasons
 from .placement import rank, selected_pool
 
 
@@ -135,7 +135,8 @@ class Store:
             row = self.get(task)
             if row["state"] != "queued" or (revision is not None and row["job"].get("revisions", 0) != revision):
                 return False
-            why = dict(blocker=reason, fallback="retrying the same order each cycle")
+            why = dict(blocker=reason, reason_codes=[queue_reasons.code(reason)],
+                       fallback="retrying the same order each cycle")
             due = row["due"]
             if checkout:
                 now = self.clock()
@@ -225,6 +226,11 @@ class Store:
                            fallback="rechecking placement and harness currency each cycle")
                 target = job.get("target")
                 if target in rejected:
+                    why["reason_codes"] = list(dict.fromkeys(map(queue_reasons.code, rejected[target])))
+                    previous = row["why"]
+                    since = (previous.get("blocked_since", now)
+                             if why["reason_codes"] == previous.get("reason_codes") else now)
+                    why.update(checked_at=now, blocked_since=min(now, since))
                     why.update(provider_wait.queued(job, samples.get(target, {}), rejected[target], now))
                 if row["due"] > now and skipped:
                     why.update(blocker="; ".join(dict.fromkeys(skipped.values())),

@@ -8,6 +8,8 @@ import re
 import subprocess
 import time
 
+from .scope import MIN_MIB
+
 
 PERCENTAGES = ("cpu_pct", "cpu_pressure_pct", "memory_pressure_pct", "io_pressure_pct")
 MEMORY = ("total_mib", "swap_total_mib", "swap_used_mib")
@@ -23,6 +25,31 @@ def _value(v):
 def valid_until(row, key, now):
     """Legacy peers omit deadlines. Reject malformed or expired supplied ones."""
     return key not in row or _value(row[key]) and row[key] > now
+
+
+def host_gate(row, *, now=None):
+    """Describe the host alone. No order, checkout or provider is approved here."""
+    if row.get("role") == "initiator-only" or row.get("state") == "initiator-only":
+        return dict(state="initiator-only", reason_codes=[])
+    if row.get("unreachable") or row.get("state") == "offline":
+        return dict(state="checking", reason_codes=["offline"])
+    now = time.time() if now is None else now
+    load, maximum = row.get("load"), row.get("max_load")
+    used, slots = row.get("occupied"), row.get("slots")
+    spare, available = row.get("spare_mib"), row.get("available_mib")
+    if (row.get("state") not in ("idle", "busy", "full") or row.get("stale_at")
+            or "probe_until" not in row or not valid_until(row, "probe_until", now)
+            or not all(map(_value, (load, maximum, spare, available))) or not maximum or spare > available
+            or type(used) is not int or type(slots) is not int or used < 0 or slots <= 0):
+        return dict(state="checking", reason_codes=["probe"])
+    reasons = []
+    if load >= maximum:
+        reasons.append("load")
+    if used >= slots:
+        reasons.append("session_limit")
+    if spare < MIN_MIB:
+        reasons.append("memory")
+    return dict(state="blocked" if reasons else "open", reason_codes=reasons)
 
 
 def drains(attempts):

@@ -74,6 +74,8 @@ def public_progress(why, state):
     if state == "queued" and (wait := provider_wait.public(why.get("provider_wait"))):
         progress["provider_wait"] = wait
     if state == "queued":
+        if why.get("reason_codes"):
+            progress["reason_codes"] = queue_reasons.public_codes(why["reason_codes"])
         for field in ("blocked_since", "checked_at"):
             value = why.get(field)
             if type(value) in (int, float) and 0 < value < 253402300800:

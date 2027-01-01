@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from . import provider_wait
-from .resources import public_drains, public_quota, public_sample
+from . import provider_wait, queue_reasons
+from .resources import host_gate, public_drains, public_quota, public_sample
 
 
 _SELECTION = {
@@ -37,6 +37,12 @@ def _table(headings, rows):
 def _phase(task):
     phase = task.get("phase") or task.get("state")
     return _text(phase) + (" (draining)" if task.get("draining") else "")
+
+
+def _next(row):
+    hint = (queue_reasons.progress(row)["guidance"] if row.get("state") in queue_reasons.TASK_STATES
+            else queue_reasons.guidance(row))
+    return hint["next"] if hint["actor"] != "none" else ""
 
 
 def provider_hint(row):
@@ -93,7 +99,11 @@ def _load(reply):
         if not blocker and pools and all(p.get("blocker") for p in pools):
             blocker = ", ".join(dict.fromkeys(str(p["blocker"]) for p in pools))
         drains = public_drains(machine, "active") if slots and not machine.get("stale_at") else {}
-        rows.append((name, state, slots, machine.get("active"), drains.get("draining"),
+        gate = host_gate(machine)
+        detail = gate["state"]
+        if gate["reason_codes"]:
+            detail += " (" + ", ".join(c.replace("_", " ") for c in gate["reason_codes"]) + ")"
+        rows.append((name, state, detail, slots, machine.get("active"), drains.get("draining"),
                      machine.get("queued"), memory, blocker))
         if drains.get("draining"):
             cancelled = drains["cancelled_draining"]
@@ -128,7 +138,7 @@ def _load(reply):
                 quotas.append((name, pool.get("harness"), f"{quota['quota_pct']:g}%",
                                _reset(quota.get("quota_resets_at")), short, _reset(quota.get("five_hour_resets_at")),
                                weekly, _reset(quota.get("weekly_resets_at"))))
-    headers = ("MACHINE", "STATE", "USED/TOTAL", "RESERVED", "DRAINING", "QUEUED", "SPARE MiB", "BLOCKER")
+    headers = ("MACHINE", "ACTIVITY", "HOST GATE", "USED/TOTAL", "RESERVED", "DRAINING", "QUEUED", "SPARE MiB", "BLOCKER")
     lines = _table(headers, rows) + list(dict.fromkeys(warnings))
     if pressure:
         lines.extend(["", "Load gate today and under a proposed sustained-load rule"])
@@ -145,9 +155,9 @@ def _load(reply):
 
 
 def _listing(reply):
-    rows = [(t["id"], _worker(t), t.get("project"), t.get("harness"), _phase(t), _blocker(t))
+    rows = [(t["id"], _worker(t), t.get("project"), t.get("harness"), _phase(t), _blocker(t), _next(t))
             for t in reply["tasks"]]
-    lines = (_table(("TASK ID", "WORKER", "PROJECT", "HARNESS", "PHASE", "BLOCKER"), rows)
+    lines = (_table(("TASK ID", "WORKER", "PROJECT", "HARNESS", "PHASE", "BLOCKER", "NEXT"), rows)
              if rows else ["No tasks in this page." if reply.get("before") else "No matching tasks reported."])
     if reply.get("before"):
         lines.append("Continue with the same filters and --all --before " + _text(reply["before"]))
@@ -165,6 +175,7 @@ def _settings(settings):
 
 
 def _details(task):
+    task = queue_reasons.progress(task)
     verification = task.get("verification")
     if not isinstance(verification, dict):
         verification = {}
@@ -178,6 +189,10 @@ def _details(task):
         ("Version", verification.get("version")), ("Confined", verification.get("confined")),
         ("Blocker", _blocker(task)), ("Fallback", task.get("fallback")),
     ]
+    hint = task.get("guidance") if task.get("state") in queue_reasons.TASK_STATES else None
+    if hint and hint["actor"] != "none":
+        actor = {"rally": "Rally", "worker_owner": "Worker owner", "sender": "Sender"}[hint["actor"]]
+        values += [("Status", hint["state"].replace("_", " ")), ("Who", actor), ("Next", hint["next"])]
     if task.get("draining") is True:
         values.append(("Capacity", "Slot held until the worker confirms exit."))
         if (task.get("state") == "cancelled" and task.get("harness") == "pi"
@@ -189,18 +204,20 @@ def _details(task):
             and ("project_link" in codes or "project_missing" in codes)):
         values.append(("Checkout", "Check the current project name. For a renamed standalone order, "
                                    "the submitting peer can use rally amend TASK_ID --new-project NAME."))
-    due = task.get("retry_at")
-    if task.get("state") == "queued" and type(due) in (int, float) and 0 < due < 253402300799:
-        values.append(("Retry after", datetime.fromtimestamp(due, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")))
+    if task.get("state") == "queued":
+        for field, label in (("blocked_since", "Waiting since"), ("checked_at", "Last check"), ("retry_at", "Retry after")):
+            at = task.get(field)
+            if type(at) in (int, float) and 0 < at < 253402300799:
+                values.append((label, datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")))
     return [f"{label:<11} {_text(value)}" for label, value in values if value is not None and value != ""]
 
 
 def render(action, reply):
     if action == "preflight" and "workers" in reply:
         rows = [(name, row.get("availability") or ("ready" if row["ready"] else "blocked"),
-                 row.get("mib"), ", ".join(filter(None, [*row["reasons"], provider_hint(row)])))
+                 row.get("mib"), ", ".join(filter(None, [*row["reasons"], provider_hint(row)])), _next(row))
                 for name, row in reply["workers"].items()]
-        lines = _table(("WORKER", "STATE", "MiB", "REASONS"), rows)
+        lines = _table(("WORKER", "STATE", "MiB", "REASONS", "NEXT"), rows)
         for name, row in reply["workers"].items():
             if sample := row.get("memory_history"):
                 n = sample["completed"] + sample["oom"]
@@ -235,6 +252,6 @@ def render(action, reply):
 def progress(reply):
     if "task" in reply:
         task = reply["task"]
-        return " · ".join(filter(None, (_text(_worker(task)), _phase(task), _blocker(task))))
+        return " · ".join(filter(None, (_text(_worker(task)), _phase(task), _blocker(task), _next(task))))
     reasons = [f"{_text(name)} ({_text(reason)})" for name, reason in sorted(reply["unavailable"].items())]
     return "Waiting for status from " + ", ".join(reasons)
