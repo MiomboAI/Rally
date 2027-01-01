@@ -67,6 +67,16 @@ def marker(home, directory):
             return hashlib.sha256(data).hexdigest()
 
 
+def release_skill(home, node):
+    """Resolve the configured, published launcher and read its bundled marker."""
+    launcher = Path(node["launcher"])
+    if (launcher.name not in ("rally-run", "fh-run") or str(launcher) != node["launcher"]
+            or not launcher.is_symlink()):
+        raise ValueError("expected a pinned release launcher")
+    source = bundled_skill._source(home, launcher.parent, selected=launcher)
+    return launcher.parent.name, source, marker(home, Path(source))
+
+
 def _roots(views):
     roots = {path: dict(harness=name, declared=False) for name, path in discovery.SKILL_ROOTS.items()}
     for harness, view in views.items():
@@ -151,10 +161,8 @@ def inspect(home, config, receiver, sample):
     result = dict(cli=cli_revision(home), receiver=receiver, launcher=None, bundled=None,
                   probe="unknown", declarations=[], links=[], meters=[], complete=False)
     try:
-        launcher = Path(node["launcher"])
-        if launcher.name in ("rally-run", "fh-run") and launcher.is_symlink():
-            source = bundled_skill._source(home, launcher.parent)
-            result.update(launcher=launcher.parent.name, bundled=marker(home, Path(source)))
+        revision, _, digest = release_skill(home, node)
+        result.update(launcher=revision, bundled=digest)
     except ERRORS:
         pass
     now = time.time()

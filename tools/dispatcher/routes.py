@@ -20,6 +20,12 @@ class Unavailable(ValueError):
     """Bounded, non-private worker explanations suitable for a request receipt."""
 
 
+def admission_evidence(job, sample):
+    """The exact admission receipt an ordered attempt must have produced."""
+    return dict(settings=settings(job), scope=job["scope"], input_digest=job.get("input_digest"),
+                version=sample["harness_versions"][job["harness"]])
+
+
 def check_job(job, config=None):
     dispatch_command(job, bool(job.get("resume_id")))
     validate_requires(job)

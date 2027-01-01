@@ -53,6 +53,11 @@ def recorded(store, task, generation, system):
     if not rows:
         raise Unavailable("no active recorded Rally attempt for this task and generation")
     row, = rows
+    return check_record(row, task, generation, system)
+
+
+def check_record(row, task, generation, system):
+    """Check identity and confinement after the caller enforces its own lifecycle predicate."""
     job = json.loads(row["job"])
     verification = json.loads(row["why"]).get("verification") or {}
     execution = {"Linux": "supervised process", "Darwin": "native launcher"}[system]
@@ -104,11 +109,19 @@ def tmux(*args, data=None):
 
 
 def pane(session, run, mib):
-    identity = tmux("display-message", "-p", "-t", "=" + session + ":", IDENTITY).decode().strip()
-    match = re.fullmatch(re.escape(session) + r"_[1-9][0-9]*_(%[0-9]+)_([1-9][0-9]*)_0_0_0_1_1_0", identity)
+    target, identity, _ = checked_pane(session, run, mib)
+    return target, identity
+
+
+def checked_pane(session, run, mib, *, detached=False):
+    """Resolve the exact pane and supervisor without entering a session."""
+    fmt = IDENTITY + ("_#{session_attached}" if detached else "")
+    identity = tmux("display-message", "-p", "-t", "=" + session + ":", fmt).decode().strip()
+    pattern = re.escape(session) + r"_[1-9][0-9]*_(%[0-9]+)_([1-9][0-9]*)_0_0_0_1_1_0"
+    match = re.fullmatch(pattern + ("_0" if detached else ""), identity)
     if not match or not supervised(match[2], run, mib):
         raise Unavailable("could not verify the active Rally pane and its confined workload")
-    return match[1], identity
+    return match[1], identity, match[2]
 
 
 def interact(body, target, identity):

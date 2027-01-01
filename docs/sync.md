@@ -113,6 +113,8 @@ changing any links.
 An unowned, broken or locally changed link stays in place for review.
 An explicit private catalog entry for the same skill and destination
 also prevents automatic replacement.
+For a verified Linux link that predates ownership receipts, the worker
+owner can [preview adoption](fleet-checks.md#existing-rally-skill-links).
 On macOS existing registrations stay untouched. The
 [native worker](native-macos.md) still checks its isolated runtime view.
 

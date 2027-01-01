@@ -94,8 +94,9 @@ Omit --human for JSON output.""")
                         help="peer roster (default ~/.local/state/rally/config.json)")
     parser.add_argument("--wait", default=20, type=int, help="per-peer timeout in seconds (default 20)")
     sub = parser.add_subparsers(dest="action", required=True)
-    from dispatcher import fleet_check
+    from dispatcher import fleet_check, repair
     fleet_check.arguments(sub)
+    repair.arguments(sub)
     batch = sub.add_parser("plan", allow_abbrev=False,
                            help="compare advisory batch placements without saving or submitting orders")
     batch.add_argument("--file", type=Path, required=True, help="versioned JSON workload, or - for stdin")
@@ -228,6 +229,9 @@ Omit --human for JSON output.""")
         if args["action"] == "instructions":
             args.pop("action")
             return instructions.run(**args)
+        if args["action"] == "repair":
+            args.pop("action")
+            return repair.run(config_path, human=human, **args)
         demo = args.get("demo", False)
         if not demo and not config_path.is_file():
             raise ValueError(f"Rally roster missing at {config_path}. Run rally init --help to set up a peer, "
@@ -272,7 +276,7 @@ Omit --human for JSON output.""")
         output = cli_views.render(args["action"], result) if human else json.dumps(result, indent=2)
     except (AttributeError, *mesh.ERRORS) as exc:
         error = dict(error=str(exc))
-        if args["action"] in ("submit", "cancel", "receipt"):
+        if args.get("action") in ("submit", "cancel", "receipt"):
             error["request"] = key
         print(cli_views.render("error", error) if human else json.dumps(error), file=sys.stderr)
         return 75 if isinstance(exc, supervision.AlreadyRunning) else 1

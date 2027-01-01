@@ -10,14 +10,17 @@ from tools.dispatcher import scope, terminal
 from tools.dispatcher.store import Store
 
 
-class Terminal(unittest.TestCase):
+class TerminalFixture(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(terminal.platform, "system", return_value="Linux"))
         self.enterContext(patch.object(scope, "STATE", root))
         self.enterContext(patch.object(scope, "CGROUPS", root / "groups"))
         self.enterContext(patch.object(terminal, "PROC", root / "proc"))
-        self.store = Store(root / "db")
+        self.home = root
+        self.state = root / ".local/state/rally"
+        self.state.mkdir(parents=True)
+        self.store = Store(self.state / "peer.sqlite")
         self.addCleanup(self.store.db.close)
         self.run, self.task = "a" * 32, "b" * 32
         self.body = dict(action="terminal", task=self.task, generation=2)
@@ -66,6 +69,8 @@ class Terminal(unittest.TestCase):
     def exchange(self, **kwargs):
         return terminal.exchange(self.store, self.body | kwargs)
 
+
+class Terminal(TerminalFixture):
     def test_read_and_literal_utf8_with_reserved_tmux_characters(self):
         self.assertEqual(self.exchange(), dict(screen="hello\nworld", cols=80, rows=24,
                                                cursor_x=10, cursor_y=4, cursor_visible=True))

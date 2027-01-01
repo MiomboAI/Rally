@@ -227,6 +227,7 @@ Omit `--human` for JSON.
 | Run parallel edits, answer questions and inspect changes | [Private coding workflows](docs/coding.md) |
 | Plan parallel work and compare placement options | [Batch planning](docs/resources.md#plan-parallel-work) |
 | Check releases, provider meters and registration ownership | [Fleet checks](docs/fleet-checks.md) |
+| Recover a slot after cancelling a Pi review or adopt an existing Rally skill | [Local owner repairs](docs/fleet-checks.md#local-owner-repairs) |
 | Set per-task memory and diagnose capacity | [Resources](docs/resources.md) |
 | Understand placement, trust and recovery | [Architecture](docs/architecture.md) |
 | Configure execution modes and local meters | [Worker guide](tools/dispatcher/README.md#workers) |
