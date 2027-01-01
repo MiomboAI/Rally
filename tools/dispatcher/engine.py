@@ -285,9 +285,13 @@ class Engine:
         for item in self.store.queue():
             beat()
             if item["due"] > self.store.clock():
+                previous = json.loads(item["why"])
+                if previous.get("blocked_since") is not None:
+                    alerts[item["id"]] = previous
                 continue
             task = item["id"]
             job = self.store.get(task)["job"]
+            revision = job.get("revisions", 0)
             try:
                 if job.get("order_id"):
                     job = orders.resolve(job, self.routes.config, self.store.clock())
@@ -296,15 +300,16 @@ class Engine:
                         continue
                     check = getattr(self.routes, "checkout_problem", None)
                     if check and (problem := check(job)):
-                        self.store.park(task, problem)
-                        alerts[task] = self.store.get(task)["why"]
+                        if self.store.park(task, problem, checkout=True, revision=revision):
+                            alerts[task] = self.store.get(task)["why"]
                         continue
                 if job.get("harness"):
                     check_job(job, self.routes.config)
                 self.place(task, samples, errors, beat, job.get("revisions", 0))
             except ERRORS as exc:
                 errors[task] = describe("order", exc)
-                self.store.park(task, str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
+                self.store.park(task, str(exc) if isinstance(exc, ValueError) else type(exc).__name__,
+                                revision=revision)
             row = self.store.get(task)
             if row["state"] == "queued" and row["why"].get("blocker"):
                 alerts[task] = row["why"]

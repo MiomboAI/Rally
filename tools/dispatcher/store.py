@@ -130,10 +130,25 @@ class Store:
                 self.db.execute("""UPDATE attempt SET evidence=json_set(evidence,'$.drain_exit',json(?))
                                 WHERE run=? AND finished IS NOT NULL""", (json.dumps(final), run))
 
-    def park(self, task, reason):
+    def park(self, task, reason, *, checkout=False, revision=None):
         with self.write():
+            row = self.get(task)
+            if row["state"] != "queued" or (revision is not None and row["job"].get("revisions", 0) != revision):
+                return False
             why = dict(blocker=reason, fallback="retrying the same order each cycle")
-            self.db.execute("UPDATE task SET why=? WHERE id=? AND state='queued'", (json.dumps(why), task))
+            due = row["due"]
+            if checkout:
+                now = self.clock()
+                previous = row["why"] if row["why"].get("blocker") == reason else {}
+                since = previous.get("blocked_since", now)
+                delay = min(300, 15 * 2 ** min(5, previous.get("checks", 0)))
+                due = now + delay
+                why.update(blocked_since=min(now, since), checked_at=now,
+                           checks=min(6, previous.get("checks", 0) + 1), retry_at=due,
+                           fallback="check the checkout on the worker or correct the original order at its source")
+            self.db.execute("UPDATE task SET why=?,due=? WHERE id=? AND state='queued'",
+                            (json.dumps(why), due, task))
+            return True
 
     def plan(self, task, job):
         with self.write():
