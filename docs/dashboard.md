@@ -147,15 +147,20 @@ the dashboard, which checks the workers.
 
 ## Diagnose a queued task
 
-Open **Tasks** and filter by **Queued**. The status column shows the
-first reason the selected worker gave. Select the task to see any other
-blockers, the fallback plan, the next retry, its memory budget and the
-worker assigned to it. Corrected or moved tasks also show the correction
+Open **Tasks** and filter by **Queued** to see every queued task.
+**Waiting** covers routine retries. **Checking** means Rally needs fresh
+evidence. **Needs attention** highlights tasks needing human action and
+failures. Select a task to see who can help, the next step, the worker's
+reasons, check times when available, and the memory budget.
+Corrected or moved tasks also show the correction
 count or previous worker when reported. To change a queued task, use
 the [CLI](requests.md#correct-a-queued-task) on its sending machine.
 
 Open **Machines** and select that worker.
 
+- **Host checks** separates activity from load, session and memory limits.
+  Even an idle worker may be blocked. Each order still needs its own
+  checkout, provider and resource checks.
 - Check **Awaiting exit** for reservations held after cancellation or
   completion. This count is included in **Reserved**. For example, if
   a worker has 8 slots reserved and 3 awaiting exit, the other 5 are

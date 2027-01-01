@@ -189,13 +189,16 @@ class Engine:
                 raise ValueError("incomplete native exit evidence")
         if status.get("unknown"):
             raise Unverified("worker has no scope status for the original run")
-        if attempt.get("finished") is not None:
+        if attempt.get("finished") is not None or row["state"] == "cancelled":
             if status.get("ended"):
-                self.store.release(run)
-            return
-        if row["state"] == "cancelled":
-            if status.get("ended"):
-                self.store.retired(attempt)
+                # Cancellation fences output immediately. Only a matched exit
+                # can supply measurements, independent of the release decision.
+                final = (pressure.exit_sample(status)
+                         if scope.matches(status, run, attempt["mib"], sample) else None)
+                if attempt.get("finished") is not None:
+                    self.store.release(run, final)
+                else:
+                    self.store.retired(attempt, final)
             return
         key = "launch/" + str(attempt["generation"])
         self.store.acknowledge(attempt, key, attempt["run"])
@@ -282,9 +285,13 @@ class Engine:
         for item in self.store.queue():
             beat()
             if item["due"] > self.store.clock():
+                previous = json.loads(item["why"])
+                if previous.get("blocked_since") is not None:
+                    alerts[item["id"]] = previous
                 continue
             task = item["id"]
             job = self.store.get(task)["job"]
+            revision = job.get("revisions", 0)
             try:
                 if job.get("order_id"):
                     job = orders.resolve(job, self.routes.config, self.store.clock())
@@ -293,15 +300,16 @@ class Engine:
                         continue
                     check = getattr(self.routes, "checkout_problem", None)
                     if check and (problem := check(job)):
-                        self.store.park(task, problem)
-                        alerts[task] = self.store.get(task)["why"]
+                        if self.store.park(task, problem, checkout=True, revision=revision):
+                            alerts[task] = self.store.get(task)["why"]
                         continue
                 if job.get("harness"):
                     check_job(job, self.routes.config)
                 self.place(task, samples, errors, beat, job.get("revisions", 0))
             except ERRORS as exc:
                 errors[task] = describe("order", exc)
-                self.store.park(task, str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
+                self.store.park(task, str(exc) if isinstance(exc, ValueError) else type(exc).__name__,
+                                revision=revision)
             row = self.store.get(task)
             if row["state"] == "queued" and row["why"].get("blocker"):
                 alerts[task] = row["why"]

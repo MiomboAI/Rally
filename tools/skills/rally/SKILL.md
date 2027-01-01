@@ -21,7 +21,10 @@ for the bundled guide and `rally submit --help` for supported settings.
   Submit distinct briefs or destinations separately. Group related tasks
   with `--workflow "$workflow"` and track them with
   `rally list --workflow "$workflow" --all`. Keep private data out of shared labels.
-- **Confirm.** Save the request ID and all task IDs. Recover uncertain
+- **Confirm.** Save the request ID and all task IDs. On the sender,
+  `rally job "$request_id" --human` observes the group without sending
+  work. Inspect `guidance` to distinguish waiting, checking and owner
+  action. Add `--follow` to wait for the group. Recover uncertain
   delivery with `rally receipt "$request_id"` from the same machine and
   project context. Never duplicate a pending order. Check `rally status "$task_id"`
   for the phase and verified settings before reporting execution. Surface

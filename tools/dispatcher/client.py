@@ -11,6 +11,7 @@ import time
 
 from . import amend, cancel, mailbox, mesh, orders, packets, preflight, queue_reasons, rebalance, receipt_history
 from .preflight import _budget, placement
+from .resources import host_gate
 
 
 def remember(home, project, reports):
@@ -94,6 +95,8 @@ def live(network, home, request):
     if action == "load":
         for name in missing:
             reports[name]["state"] = "offline"
+        for machine in reports.values():
+            machine["host_gate"] = host_gate(machine)
         try:
             remember(home, request["project"], reports)
         except (OSError, ValueError):

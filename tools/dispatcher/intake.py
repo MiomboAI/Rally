@@ -73,6 +73,13 @@ def public_progress(why, state):
         return {"verification": progress["verification"]} if progress.get("verification") else {}
     if state == "queued" and (wait := provider_wait.public(why.get("provider_wait"))):
         progress["provider_wait"] = wait
+    if state == "queued":
+        if why.get("reason_codes"):
+            progress["reason_codes"] = queue_reasons.public_codes(why["reason_codes"])
+        for field in ("blocked_since", "checked_at"):
+            value = why.get(field)
+            if type(value) in (int, float) and 0 < value < 253402300800:
+                progress[field] = value
     if "held" in why and "blocker" not in why:
         progress.update(blocker="worker outcome uncertain", fallback="reconciling the original run")
     if "blocker" not in why and why.get("failure") in ("launch", "lost", "oom", "exit", "preparation", "native exit", "settings"):
@@ -239,6 +246,8 @@ def respond(store, config, source, project, key, item, **submission):
             job = store.get(body["task"])["job"]
             origin = job.get("request_origin", {})
             if origin.get("source") == source and origin.get("confined", "") == project:
+                if isinstance(origin.get("request"), str) and mailbox.KEY.fullmatch(origin["request"]):
+                    result["job_id"] = origin["request"]
                 if resume := store.resume(body["task"]):
                     result["resume"] = resume
         return result

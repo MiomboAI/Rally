@@ -181,6 +181,27 @@ for line in sys.stdin:
         self.assertTrue(self.invoke()["ok"])
         self.assertEqual(meter.configured(self.config, "pool-a", 90)["local_limit"], 6)
 
+    def test_changed_login_recovers_after_short_cooldown_without_reusing_allowance(self):
+        self.activate(recover_login=True)
+        now = time.time()
+        values = [collector.LoginChanged("changed"),
+                  dict(harness=collector.HARNESS, auth_state="signed_in", auth_verified=True,
+                       model_verified=True, model="sample", status="ok",
+                       windows=[dict(status="ok", pct_remaining=34, resets_at=now + 900)])]
+        refresh = collector.DemandRefresh(self.config, self.config_path, Mock())
+        self.assertTrue(refresh.retryable(dict(reason="active login changed during collection")))
+        with patch.object(collector, "probe", side_effect=values) as probe:
+            for offset in (0, 4):
+                with patch.object(collector.time, "time", return_value=now + offset):
+                    refresh.collect()
+                    with self.assertRaisesRegex(meter.PoolUnavailable, "login changed"):
+                        meter.configured(self.config, "pool-a", 90)
+            self.assertEqual(probe.call_count, 1)
+            with patch.object(collector.time, "time", return_value=now + 5):
+                self.assertTrue(refresh.collect())
+                self.assertEqual(meter.configured(self.config, "pool-a", 90, include_quota=True)["quota_pct"], 34)
+            self.assertEqual(probe.call_count, 2)
+
     def test_weekly_requires_one_definite_duration_independent_of_the_limiting_window(self):
         self.activate()
         self.window.update(windowDurationMins=300, usedPercent=82)
@@ -286,6 +307,7 @@ for line in sys.stdin:
             for enabled in (False, True):
                 start.reset_mock()
                 config = self.config | {"recover_login": enabled}
+                self.config_path.write_text(json.dumps(config))
                 peer.serve(config, self.home, config_path=self.config_path)
                 calls = [call.kwargs for call in start.call_args_list if call.kwargs["target"] is collector.recover]
                 expected = [dict(target=collector.recover, args=(config, self.config_path), daemon=True)]

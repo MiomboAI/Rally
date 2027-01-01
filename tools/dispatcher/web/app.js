@@ -69,19 +69,25 @@ function terminalNotice(t) {
 const interactive = t => taskTerminal.available(t) && !terminalNotice(t);
 const cap = row => ["idle","busy","full"].includes(row.state);
 const machineBlocker = m => m.blocker || (m.pools?.length && m.pools.every(p=>p.blocker) ? m.pools[0].blocker : null);
-const offering = m => cap(m) && !machineBlocker(m) && !m.unreachable && !m.stale_at;
-const workerState = m => m.unreachable ? "offline" : machineBlocker(m) ? "blocked" : m.state;
+const offering = m => cap(m) && m.host_gate?.state==="open" && !machineBlocker(m) && !m.unreachable && !m.stale_at;
+const workerState = m => m.unreachable ? "offline" : m.host_gate?.state==="checking" ? "checking" :
+  machineBlocker(m) || m.host_gate?.state==="blocked" ? "blocked" : m.state;
 const isActive = t => ["running","queued","held"].includes(t.state) || t.draining;
 function waitReason(t) {
   if (t.state!=="queued") return t.blocker;
   const reasons = t.rejected||{};
   const target = reasons[workerOf(t)];
-  const first = Array.isArray(target) ? target[0] : Object.values(reasons).flat()[0];
+  const first = Array.isArray(target) ? target[0] : !workerOf(t) && Object.values(reasons).flat()[0];
   return first || t.blocker;
 }
-const needsHelp = t => waitReason(t) || t.state === "held" || t.state === "failed";
-const phase = t => t.draining ? "draining" : needsHelp(t) && isActive(t) ? "blocked" : t.phase || t.state;
-const titleCase = s => s ? s.charAt(0).toUpperCase()+s.slice(1) : "Unknown";
+const guidance = t => t.guidance?.version===1 ? t.guidance : null;
+const needsHelp = t => !t.stale_at && (guidance(t) ? ["needs_action","failed"].includes(t.guidance.state) :
+  Boolean(waitReason(t)) || t.state==="held" || t.state==="failed");
+const phase = t => t.draining ? "draining" :
+  t.phase==="verification pending" && guidance(t)?.state==="checking" ? "checking" :
+  (t.state==="queued" || t.state==="held") && guidance(t) ? t.guidance.state :
+  needsHelp(t) && isActive(t) ? "blocked" : t.phase || t.state;
+const titleCase = s => s==="needs_action" ? "Needs action" : s ? s.charAt(0).toUpperCase()+s.slice(1) : "Unknown";
 const pill = state => `<span class="pill ${esc(state)}">${dot}${esc(titleCase(state))}</span>`;
 function observation(state,row) {
   if (!row.stale_at) return pill(state);
@@ -170,7 +176,7 @@ function workflows(tasks,short) {
     const current = items.filter(t=>!t.stale_at);
     const blocked = current.filter(needsHelp).length;
     const running = current.filter(t=>phase(t)==="running").length;
-    const status = blocked ? blocked+" blocked" : running ? running+" running" : "Pending";
+    const status = blocked ? blocked+(blocked===1?" needs":" need")+" attention" : running ? running+" running" : "Pending";
     return `<button class="flow-item" data-flow="${esc(id)}">
       ${badge(["branch","layers","code"][i%3],["","violet","green"][i%3])}
       <span class="ellipsis"><span class="name">${trim(id)}</span><span class="sub ellipsis">${esc(agents)} · ${n} worker${n===1?"":"s"}</span></span>
@@ -183,7 +189,7 @@ function workflows(tasks,short) {
 
 function options() {
   const sets = {
-    state:["running","starting","queued","attention","succeeded","failed","cancelled","draining"],
+    state:["running","starting","queued","waiting","checking","attention","succeeded","failed","cancelled","draining"],
     worker:Object.keys(fleet.machines).filter(name=>role(fleet.machines[name])==="Worker"),
     workflow:unique(tasks.map(t=>t.workflow)),
     agent:unique(tasks.map(t=>t.orchestrator)),
@@ -210,7 +216,7 @@ function options() {
 }
 function matches(t) {
   const query = [t.id,t.kind,t.project,t.harness,t.harness_label,t.model,t.source,t.workflow,t.orchestrator,
-    t.group,t.parent_task,workerOf(t),t.state,phase(t),waitReason(t),t.fallback].join(" ").toLowerCase();
+    t.group,t.parent_task,workerOf(t),t.state,titleCase(phase(t)),waitReason(t),t.fallback,guidance(t)?.next].join(" ").toLowerCase();
   return (!filters.worker || workerOf(t)===filters.worker) &&
     (!filters.workflow || t.workflow===filters.workflow) &&
     (!filters.agent || t.orchestrator===filters.agent) &&
@@ -258,6 +264,14 @@ function section(title, entries) {
 const bool = b => b==null ? undefined : b ? "On" : "Off";
 function issue(row) {
   const reason = waitReason(row);
+  const hint = !row.stale_at && guidance(row);
+  if (hint && hint.actor!=="none") {
+    const owner = {sender:"Sender",worker_owner:"Worker owner",rally:"Rally"}[hint.actor];
+    const reset = row.provider_wait?.reset_at;
+    return `<div class="notice reason"><strong>${esc(owner)}</strong> · ${esc(hint.next)}
+      ${reason ? `<p>${esc(reason)}</p>` : ""}
+      ${reset && row.provider_wait.valid_until>Date.now()/1000 ? `<p>Reported reset · ${esc(stamp(reset))}. Rally will check again.</p>` : ""}</div>`;
+  }
   return reason || row.fallback ? `<div class="notice reason">${esc(reason || row.fallback)}
     ${reason && row.fallback ? `<p>${esc(row.fallback)}</p>`:""}</div>`:"";
 }
@@ -295,7 +309,8 @@ function taskDetails(t) {
         ["Resumable",v.resumable?"Verified":"Unconfirmed"],["Evidence",v.execution]]) :
         '<div class="drawer-section"><h3>Execution evidence</h3><p class="note">No verified execution reported.</p></div>'}
     ${section("Timeline",[["Created",stamp(t.created)],["Started",stamp(t.started)],
-      ["Next retry",t.retry_at ? stamp(t.retry_at) : null],["Finished",stamp(t.finished)]])}`;
+      ["Blocked since",t.blocked_since && stamp(t.blocked_since)],["Last check",t.checked_at && stamp(t.checked_at)],
+      ["Next check",t.retry_at ? stamp(t.retry_at) : null],["Finished",stamp(t.finished)]])}`;
 }
 function machineDetails(id,m) {
   if (!m) return empty("No current observation for this machine.");
@@ -304,6 +319,9 @@ function machineDetails(id,m) {
   return `<div class="detail-title">${rowName(id,m)}${canRun?observation(workerState(m),m):""}</div>
     ${staleNotice(m)}
     ${issue({blocker:machineBlocker(m)})}
+    ${canRun && m.host_gate ? section("Host checks",[["Activity",titleCase(m.state)],["Host gate",titleCase(m.host_gate.state)],
+      ["Reasons",m.host_gate.reason_codes.map(c=>({probe:"Waiting for a fresh reading",offline:"Offline",load:"Load limit",
+        memory:"Memory limit",session_limit:"Session limit"}[c])).join(", ")]]) : ""}
     ${canRun?resources.history(m):""}
     ${canRun?resources.subscriptions(m):""}
     ${Object.entries(m.provider_blockers||{}).map(([h,b])=>{

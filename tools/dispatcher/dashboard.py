@@ -13,7 +13,7 @@ import time
 import uuid
 
 from . import (client, dashboard_activity, dashboard_dispatch, dashboard_inventory, dashboard_live, dashboard_resources,
-               dashboard_serve, dashboard_terminal, mailbox, mesh, resources, terminal)
+               dashboard_serve, dashboard_terminal, mailbox, mesh, provider_wait, queue_reasons, resources, terminal)
 
 
 WEB = Path(__file__).with_name("web")
@@ -38,7 +38,7 @@ HARNESS_LABELS = {"codex": "Codex", "claude-code": "Claude Code", "claude": "Cla
                   "kimi-code": "Kimi Code", "pi": "Pi"}
 TASK_FIELDS = """id group member project kind machine target source orchestrator workflow parent_task
     state phase created started finished generation scope mib harness model effort fast persistent
-    draining blocker fallback retry_at revisions moved_from""".split()
+    draining blocker fallback blocked_since checked_at retry_at revisions moved_from""".split()
 MACHINE_FIELDS = """machine state role at active queued slots occupied os load available_mib spare_mib pending_mib default_mib
     unreachable blocker reason terminal_stream launcher_revision receiver_revision cpus max_load max_mib reserve_mib
     light_only""".split()
@@ -52,7 +52,14 @@ def fields(row, names):
 
 
 def public_task(row):
+    row = queue_reasons.progress(row)
     task = fields(row, TASK_FIELDS)
+    if task.get("state") in queue_reasons.TASK_STATES:
+        task["guidance"] = row["guidance"]
+        if row.get("reason_codes"):
+            task["reason_codes"] = queue_reasons.public_codes(row["reason_codes"])
+        if task["state"] == "queued" and (wait := provider_wait.public(row.get("provider_wait"))):
+            task["provider_wait"] = wait
     if type(row.get("automatic")) is bool:
         task["automatic"] = row["automatic"]
     reasons = row.get("rejected")
@@ -70,6 +77,7 @@ def public_task(row):
 
 def public_machine(row):
     machine = fields(row, MACHINE_FIELDS)
+    machine["host_gate"] = resources.host_gate(row)
     machine.update(resources.public_drains(row, "active"))
     machine.update(dashboard_resources.numbers(row, dashboard_resources.METRICS))
     if isinstance(row.get("last_known"), dict):

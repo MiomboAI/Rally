@@ -12,7 +12,7 @@ import time
 import traceback
 
 from . import (amend, client, collector, currency, desktop, glm, intake, mailbox, mesh, meter, orders, packets, preflight, provider_wait, record,
-               reassignment, rebalance, resources, scope, setup_cli, supervision, sync, wire)
+               queue_reasons, reassignment, rebalance, resources, scope, setup_cli, supervision, sync, wire, workload)
 from .engine import Engine
 from .routes import Routes
 from .placement import check_capabilities, load_blocker, occupied_sessions, pending_mib, pool_blocker, rank, session_limit
@@ -244,7 +244,8 @@ def snapshot(store, name, report, node, default_mib=1024):
         # Keep the human load summary for single-provider workers. Placement
         # consults the requested harness, even on an all-unavailable worker.
         blocker = next(iter(provider_blockers.values()))
-    return dict(machine=name, at=sample.get("at"), state=state, occupied=used, slots=slots,
+    row = dict(machine=name, at=sample.get("at"), state=state, occupied=used, slots=slots,
+                maintenance=report.get("maintenance", {}),
                 launcher_revision=launcher_revision(node),
                 probe_until=sample["at"] + node["ttl"] if fresh else None,
                 pressure_shadow=sample.get("pressure_shadow") if fresh else None,
@@ -263,6 +264,7 @@ def snapshot(store, name, report, node, default_mib=1024):
                 current=sample.get("harness_versions", {}), latest=sample.get("harness_latest", {}),
                 updates=report.get("harness_updates", {}).get(name, {}),
                 **resources.drains(active), **resources.public_sample(sample))
+    return dict(row, host_gate=resources.host_gate(row, now=now))
 
 
 class Destination:
@@ -285,6 +287,7 @@ class Destination:
         self.inventory_lock = threading.Lock()
         self.report = {}
         self.login_refresh = self.glm_refresh = None
+        self.roster_path = None
         self.intake_config = dict(config, nodes={k: {} for k in config["members"]})
 
     def stream(self, source, request, sock):
@@ -329,9 +332,12 @@ class Destination:
         if problem := checkout_problem(node, job):
             reasons.append(problem)
         if reasons:
+            checked = store.clock()
             return dict(blocker=", ".join(reasons), rejected={self.name: reasons},
+                        reason_codes=list(dict.fromkeys(map(queue_reasons.code, reasons))),
+                        checked_at=checked, blocked_since=checked,
                         fallback="retrying placement on the selected worker each cycle",
-                        **provider_wait.queued(job, samples.get(self.name, {}), reasons, store.clock()))
+                        **provider_wait.queued(job, samples.get(self.name, {}), reasons, checked))
         return {}
 
     def accept(self, source, request):
@@ -397,6 +403,7 @@ class Destination:
                         result.update(preflight.resolve(self.config, body["resolve_settings"], store.clock()))
                     try:
                         result["order_mib"] = orders.memory_mib(self.config, body, slug)
+                        result.update(workload.observe(store.db, body, result["order_mib"], store.clock()))
                     except ValueError as exc:
                         result["memory_blocker"] = str(exc)
                 if body.get("placement") or body.get("project"):
@@ -467,13 +474,19 @@ class Destination:
             return dict(result, request=key, destination=self.name)
 
     def run(self):
+        from . import bundled_skill
         store = Store(self.db)
         with closing(store.db):
             engine = Engine(store, self.routes, self.root)
+            next_check, maintenance = 0, {}
             while True:
                 self.wake.clear()
                 try:
-                    self.report = engine.cycle()
+                    if self.roster_path and time.monotonic() >= next_check:
+                        next_check = time.monotonic() + 60
+                        maintenance = bundled_skill.maintain(Path.home(), self.roster_path,
+                                                              self.config, self.receiver_revision)
+                    self.report = dict(engine.cycle(), maintenance=maintenance)
                     scope.atomic(self.root / "latest.json", self.report)
                 except Exception:
                     traceback.print_exc()
@@ -504,6 +517,8 @@ def serve(config, root, *, config_path=None):
     if root.resolve() != root or root.stat().st_mode & 0o077 or root.stat().st_uid != os.geteuid():
         raise ValueError("expected private local state")
     with supervision.exclusive(root):
+        if config_path is not None and mesh.registry(config_path) != config:
+            raise ValueError("Roster changed while starting the receiver. Restart with the current pins.")
         if not config.get("node"):
             # CLI-only peers may optionally keep their outbox retrying. They
             # never bind a port, run admission or create an execution store.
@@ -514,6 +529,7 @@ def serve(config, root, *, config_path=None):
         from . import bundled_skill
         bundled_skill.reconcile(Path.home(), config["node"])
         peer = Destination(config, network.name, root, LocalRoutes(config, root, network.name))
+        peer.roster_path = config_path
         with network.listen(peer.accept, stream=peer.stream) as listener:
             if config.get("recover_login") is True:
                 peer.login_refresh = collector.DemandRefresh(config, config_path, peer.wake)

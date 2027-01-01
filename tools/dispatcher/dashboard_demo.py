@@ -3,6 +3,8 @@ import math
 import time
 import uuid
 
+from . import queue_reasons, resources
+
 
 def _recent(row):
     """Synthetic resource observations end at exactly the displayed current sample."""
@@ -48,6 +50,7 @@ def sample(history):
                    at=now-2, current={"codex": "0.180.0"}, latest={"codex": "0.180.0"},
                    pools=[provider])
         row["resource_history"] = _recent(row)
+        row["host_gate"] = resources.host_gate(dict(row, probe_until=now+60), now=now)
         machines[name] = row
     machines["my-macbook"] = dict(machine="my-macbook", state="initiator-only", role="initiator-only")
     tasks = []
@@ -88,11 +91,13 @@ def sample(history):
             machines[worker]["queued"] += 1
             row.update(blocker="no eligible worker")
             if worker == "office-pc":
-                row.update(rejected={worker: ["All four execution slots are occupied.",
+                row.update(reason_codes=["session_limit", "memory"],
+                           rejected={worker: ["All four execution slots are occupied.",
                                                "The task needs 8 GiB of RAM and only 5 GiB is spare."]},
                            fallback="Retrying on the selected worker as slots become available.")
             else:
-                row.update(rejected={worker: ["Subscription window exhausted"]},
+                row.update(reason_codes=["provider_limit"], rejected={worker: ["Subscription window exhausted"]},
+                           provider_wait=dict(cause="quota", observed_at=now-28, valid_until=now+62, reset_at=now+5400),
                            fallback="Checking for fresh quota on the next worker cycle.")
         else:
             row.update(started=started, machine=worker, generation=1,
@@ -103,5 +108,5 @@ def sample(history):
                 row.update(finished=started+48)
                 if state == "failed":
                     row.update(blocker="The harness exited before returning a result.")
-        tasks.append(row)
+        tasks.append(queue_reasons.progress(row))
     return dict(machines=machines, tasks=tasks, unavailable={})

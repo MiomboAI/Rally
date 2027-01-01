@@ -13,6 +13,7 @@ import uuid
 
 
 HERE = Path(__file__).resolve()
+MIN_MIB = 64
 TEMPLATE = HERE.parents[2] / "templates" / "rally-lane.scope.in"
 def _state_dir():
     """Legacy fh-lanes wins while it exists (soak); rally-lanes after
@@ -47,7 +48,7 @@ def unit_names(run):
 
 
 def validate_mib(mib):
-    if type(mib) is not int or not 64 <= mib <= 1024 * 1024:
+    if type(mib) is not int or not MIN_MIB <= mib <= 1024 * 1024:
         raise ValueError("invalid lane memory limit")
 
 

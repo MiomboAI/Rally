@@ -187,6 +187,24 @@ workflow preview can submit work or override a named destination.
 Independent `submit` calls do not share a batch. A multi-agent order stays
 together on one worker.
 
+### Learn from previous memory use
+
+For coding, review, build, compile and test jobs, a worker can return
+`memory_history` in a placement preview. It uses the same task kind, heavy
+flag and exact memory budget across the last 256 attempts on that worker
+within 30 days. At least five measured completions or out-of-memory exits
+are required. With five successful peaks, `p90_mib` estimates the 90th
+percentile of successful peak memory use. Out-of-memory exits are counted
+separately because the budget can truncate the measurement.
+
+Both automatic selection and batch planning add a small cost for repeated
+out-of-memory exits. After two such exits, the cost is the observed fraction
+of measured outcomes, capped at 0.25. Missing, expired or mismatched hints
+have no effect. No budget, hard limit, slot count or requested setting
+changes. Cancellations never train this estimate. Their verified final
+counters still appear in the pressure report. A cancelled task stays
+cancelled even if its process later exits successfully.
+
 ## Compare load policies
 
 `rally pressure --fleet --human` summarizes the latest 256 attempts per

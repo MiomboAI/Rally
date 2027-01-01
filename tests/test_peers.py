@@ -23,6 +23,46 @@ def key():
 
 
 class PeerIdentity(unittest.TestCase):
+    def test_address_refresh_requires_same_identified_worker_before_any_payload(self):
+        sender, worker = key(), key()
+        ips = [".".join(["100", "64", "0", str(n)]) for n in (1, 2, 3)]
+        def state(ip):
+            return dict(Self=dict(ID=sender, TailscaleIPs=ips[:1]),
+                        Peer={"sample": dict(ID=worker, TailscaleIPs=[ip])})
+
+        for last in ("node-a", "other", "unchanged"):
+            network = mesh.Mesh(dict(members={"sender": sender, "node-a": worker}))
+            maps = [state(ips[1]), state(ips[1] if last == "unchanged" else ips[2])]
+            failure = ConnectionRefusedError(mesh.errno.ECONNREFUSED, "moved")
+            with (patch.object(mesh, "tailscale", side_effect=maps),
+                  patch.object(mesh, "identity", side_effect=["sender", "node-a", "sender", last]),
+                  patch.object(mesh.Mesh, "connect", side_effect=[failure, "connected"]) as connect):
+                if last == "node-a":
+                    self.assertEqual(network.open_peer("node-a"), "connected")
+                    self.assertEqual([c.args[0] for c in connect.call_args_list], ips[1:])
+                else:
+                    with self.assertRaises((ValueError, ConnectionRefusedError)):
+                        network.open_peer("node-a")
+                    self.assertEqual(connect.call_count, 1)
+
+    def test_no_reconnect_after_write_or_for_pinned_address(self):
+        ip = ".".join(["100", "64", "0", "2"])
+        network = mesh.Mesh(dict(members={"sender": key(), "node-a": key()}, workers=["node-a"],
+                                 self="sender", addresses={"node-a": ip}))
+        network.state = {}
+        with (patch.object(mesh, "tailscale", side_effect=AssertionError),
+              patch.object(network, "connect") as connect, patch.object(mesh, "write") as write):
+            failure = ConnectionRefusedError(mesh.errno.ECONNREFUSED, "moved")
+            connect.side_effect = failure
+            with self.assertRaises(ConnectionRefusedError):
+                network.open_peer("node-a")
+            connect.side_effect = None
+            write.side_effect = failure
+            with self.assertRaises(ConnectionRefusedError):
+                network.call("node-a", {})
+            self.assertEqual(connect.call_count, 2)
+            write.assert_called_once()
+
     def test_mac_serializes_local_lookups_but_connects_in_parallel(self):
         names = ["sender", "node-a", "node-b", "node-c"]
         hosts = {n: {"ID": key(), "TailscaleIPs": [".".join(["100", "64", "0", str(i)])]}
@@ -130,6 +170,17 @@ class PeerIdentity(unittest.TestCase):
             with patch.object(mesh, "Mesh", return_value=network):
                 with self.assertRaisesRegex(ValueError, "initiator-only"):
                     peer.serve(dict(cfg, node={"role": "worker"}), root)
+
+    def test_receiver_rechecks_roster_after_taking_lock(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(peer.os, "umask"), \
+                patch.object(peer, "deliver") as deliver:
+            root = Path(tmp).resolve()
+            path = root / "config.json"
+            config = dict(members={"laptop-a": key()}, workers=[])
+            path.write_text(json.dumps(dict(config, interval=30)))
+            with self.assertRaisesRegex(ValueError, "Roster changed"):
+                peer.serve(config, root, config_path=path)
+            deliver.assert_not_called()
             self.assertFalse((root / "peer.sqlite").exists())
 
 

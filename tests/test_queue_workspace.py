@@ -112,6 +112,29 @@ class QueueWorkspace(unittest.TestCase):
         self.assertEqual(self.request("status", task=task)["task"]["project"], "sample")
         self.assertFalse((previous / "worktrees").exists())
 
+    def test_checkout_retry_backoff_resets_on_correction_and_cannot_park_a_new_revision(self):
+        task = self.request("submit", **self.order)["id"]
+        now = self.store.clock()
+        start = now
+        self.store.clock = lambda: now
+        for delay in (15, 30, 60, 120, 240, 300, 300):
+            self.assertTrue(self.store.park(task, workspace.LINK_ONLY, checkout=True, revision=0))
+            row = self.request("status", task=task)["task"]
+            self.assertEqual((row["blocked_since"], row["checked_at"], row["retry_at"]),
+                             (start, now, now + delay))
+            self.assertEqual(self.store.get(task)["due"], now + delay)
+            self.assertFalse(self.store.reserve(task, self.nodes, self.samples))
+            now += delay
+        self.assertTrue(self.store.park(task, "project checkout unavailable", checkout=True, revision=0))
+        self.assertEqual(self.store.get(task)["due"], now + 15)
+        self.assertEqual(self.request("amend", task=task, revision=0, change=dict(repo="second"))["amended"], task)
+        self.assertFalse(self.store.park(task, workspace.LINK_ONLY, checkout=True, revision=0))
+        current = self.store.get(task)
+        self.assertLessEqual(current["due"], now)
+        self.assertNotIn("blocker", current["why"])
+        self.assertNotIn("blocked_since", self.request("status", task=task)["task"])
+        self.assertEqual(self.store.history(task), [])
+
     def test_project_is_immutable_for_confined_groups_workflows_and_attempts(self):
         for more, project in (({}, "sample"), ({"agents": 2}, ""), ({"workflow": "plan"}, "")):
             message = dict(request=uuid.uuid4().hex, target="node-a", project=project,

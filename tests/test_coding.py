@@ -9,7 +9,7 @@ from unittest.mock import patch
 import uuid
 
 from tests import test_queue_workspace
-from tools.dispatcher import change_set, client, coding, mesh, orders, preflight, scope, worktree_git, workspace
+from tools.dispatcher import change_set, client, coding, jobs, mesh, orders, preflight, scope, worktree_git, workspace
 
 
 class CodingTests(unittest.TestCase):
@@ -88,6 +88,12 @@ class CodingTests(unittest.TestCase):
         self.assertNotIn("unrelated", str(changes))
         self.assertIn("+new content", changes["diff"])
         self.assertEqual(reply["digest"], change_set.digest(changes))
+        self.network.name = "node-b"
+        observed = jobs.inspect(self.network, self.sender, self.key)
+        self.assertNotIn("new content", str(observed))
+        self.assertNotIn("sample-thread", str(observed))
+        jobs._retrieve(self.network, self.sender, observed, None, None, True)
+        self.assertEqual(observed["coding"]["changes"], changes)
         files = {row["path"]: row for row in changes["files"]}
         self.assertIsNone(files["old.txt"]["content"])
         self.assertEqual(base64.b64decode(files["binary.dat"]["content"]), b"\x00\xff")

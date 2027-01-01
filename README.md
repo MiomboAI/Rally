@@ -182,22 +182,23 @@ rally submit --project shop --scope read-only \
   --task "Can a payment retry charge a customer twice?"
 ```
 
-Keep the request ID. On acceptance the worker returns an `id` for the
-first task and `ids` for the full group. Paste the first task ID when
-prompted below. If delivery is pending, run `rally receipt REQUEST_ID`
-from the original machine before doing anything else.
+Keep the request ID printed before delivery. That’s your
+[job ID](docs/requests.md#follow-one-job-from-the-sender), even if
+Rally moves the work. On the sending computer, use it to check every
+task in the order and save the finished review.
 
 ```sh
-printf 'Task ID? '
-read -r task_id
-rally status "$task_id" --human
-rally wait "$task_id" --timeout 1800 --human && rally result "$task_id" --output review.md
+printf 'Job ID? '
+read -r job_id
+rally job "$job_id" --human
+rally job "$job_id" --follow --timeout 1800 --output review.md
 ```
 
 The review goes to a new file. Existing files are preserved. If the 30-minute
 wait times out (exit 124), the task keeps running. Repeat the last line
-with the same task ID. Check all active tasks with `rally list --human`.
-Omit `--human` for JSON.
+with the same job ID. If delivery needs recovery, run
+`rally receipt "$job_id"` from the original machine. Check all active
+tasks with `rally list --human`. Omit `--human` for JSON.
 
 ### Adapt the example
 
@@ -205,7 +206,8 @@ Omit `--human` for JSON.
   Otherwise Rally can [move a queued group](docs/requests.md#receipts-and-retries)
   to a free worker before the first reservation.
 - Add `--agents 3` for three independent reviews on one worker. Each review
-  gets its own workspace, task ID and result.
+  gets its own workspace, task ID and result. Add `--member 2` to the
+  save command to retrieve the second review.
 - Set [`--model` and `--effort`](tools/dispatcher/README.md#execution-settings)
   for exact requirements. By default Rally picks the tool’s best known
   model and maximum effort.

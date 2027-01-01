@@ -4,6 +4,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import cached_property
+import errno
 import ipaddress
 import json
 from pathlib import Path
@@ -219,7 +220,28 @@ class Mesh:
                 ip = address(self.addresses[device])
                 if identity(ip, self.members) != name:
                     raise ValueError("mesh address changed")
-        return self.connect(ip)
+        try:
+            return self.connect(ip)
+        except OSError as exc:
+            # Only retry before opening a stream. A failed write or lost
+            # response still requires resolution via the original receipt.
+            if (exc.errno not in (errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ENETUNREACH,
+                                  errno.EADDRNOTAVAIL) or name in pinned or self.config.get("connect_proxy")
+                    or "state" not in vars(self)):
+                raise
+            with _identity_slot():
+                current = Mesh(self.config, self.timeout)
+                if current.name != self.name:
+                    raise ValueError("origin identity changed") from None
+                entry = current.addresses.get(self.members[name])
+                if not entry:
+                    raise
+                updated = address(entry)
+                if (updated, current.local) == (ip, self.local):
+                    raise
+                if identity(updated, current.members) != name:
+                    raise ValueError("mesh address changed") from None
+            return current.connect(updated)
 
     def call(self, name, message):
         with self.open_peer(name) as sock:

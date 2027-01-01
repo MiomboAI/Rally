@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import time
 
-from . import collector, glm, mailbox, orders, provider_wait, queue_reasons, resources, scope
+from . import collector, glm, mailbox, orders, provider_wait, queue_reasons, resources, scope, workload
 
 
 SETTINGS = ("harness", "model", "effort", "provider", "fast", "persistent")
@@ -183,15 +183,21 @@ def assess(load, order, floor_mib=0, *, now=None):
             reasons.append("provider observation stale")
         elif not ready:
             waits.extend(p.get("blocker") or "no free provider slots" for p in current)
+        history = workload.history(row, order, memory, now) if memory else {}
         if not reasons:
             cost = resources.score(row, current, memory, order.get("heavy", False), now=now)
+            cost += workload.penalty(history)
             eligible[name] = (not (ready and capacity), not ready, not capacity, cost,
                               row["queued"], row["occupied"], row.get("load") or 0, name)
         diagnostics = list(dict.fromkeys(reasons + waits))
         workers[name] = dict(ready=not reasons and not waits, mib=memory, reasons=diagnostics,
                              **queue_reasons.preview(row, diagnostics))
+        if history:
+            workers[name]["memory_history"] = history
         if info := provider_wait.details(diagnostics, current, row, harness, now=now):
             workers[name]["provider_wait"] = info
+    for worker in workers.values():
+        worker["guidance"] = queue_reasons.guidance(worker, now=now)
     target = min(eligible, key=eligible.get) if eligible else None
     report = dict(ready=bool(target and workers[target]["ready"]), target=target,
                   selection=_selection(eligible, target, order.get("target") == target),

@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from . import mailbox, mesh
+from . import mailbox, mesh, queue_reasons
 
 
 FINISHED = frozenset(("succeeded", "failed", "held", "cancelled"))
@@ -82,7 +82,8 @@ def wait(config, task, *, timeout, interval, peer_wait, progress=None):
             reply = _poll(network, task, owner, deadline, movable=movable)
             unavailable = reply.get("unavailable", {})
             if "task" in reply:
-                last = reply["task"]
+                last = queue_reasons.progress(reply["task"])
+                reply = dict(reply, task=last)
                 state = last.get("state")
                 owner = reply["destination"]
                 if state in FINISHED:

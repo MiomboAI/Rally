@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from . import cli_views, client, mailbox, mesh, orders, sync
+from . import cli_views, client, mailbox, mesh, orders, queue_reasons, sync
 from .workspace import LINK_ONLY
 
 
@@ -61,11 +61,17 @@ def _reason(text):
 
 def _worker(row, unreachable):
     if unreachable:
-        return dict(ready=False, reasons=["Worker unreachable."])
+        result = dict(ready=False, reasons=["Worker unreachable."])
+        if "reason_codes" in row:
+            result.update(reason_codes=["offline"], guidance=queue_reasons.guidance(dict(reason_codes=["offline"])))
+        return result
     reasons = list(dict.fromkeys(_reason(reason) for reason in row["reasons"]))
     if not row["ready"] and (detail := cli_views.provider_hint(row)):
         reasons = [detail, *(reason for reason in reasons if reason not in PROVIDER_MESSAGES.values())]
     result = dict(ready=row["ready"] is True, reasons=reasons)
+    if "reason_codes" in row:
+        result.update(reason_codes=queue_reasons.public_codes(row["reason_codes"]),
+                      guidance=queue_reasons.guidance(row))
     if type(row.get("mib")) is int:
         result["mib"] = row["mib"]
     return result

@@ -10,7 +10,7 @@ import sqlite3
 import time
 import uuid
 
-from . import pressure, provider_wait
+from . import pressure, provider_wait, queue_reasons
 from .placement import rank, selected_pool
 
 
@@ -122,13 +122,34 @@ class Store:
                 attempt["workspace"] = targets.get(attempt["machine"])
         return attempts
 
-    def release(self, run):
-        self.db.execute("DELETE FROM draining WHERE run=?", (run,))
-
-    def park(self, task, reason):
+    def release(self, run, final=None):
         with self.write():
-            why = dict(blocker=reason, fallback="retrying the same order each cycle")
-            self.db.execute("UPDATE task SET why=? WHERE id=? AND state='queued'", (json.dumps(why), task))
+            removed = self.db.execute("DELETE FROM draining WHERE run=?", (run,)).rowcount
+            if removed and final:
+                # An accepted early proof has its own immutable code and time.
+                self.db.execute("""UPDATE attempt SET evidence=json_set(evidence,'$.drain_exit',json(?))
+                                WHERE run=? AND finished IS NOT NULL""", (json.dumps(final), run))
+
+    def park(self, task, reason, *, checkout=False, revision=None):
+        with self.write():
+            row = self.get(task)
+            if row["state"] != "queued" or (revision is not None and row["job"].get("revisions", 0) != revision):
+                return False
+            why = dict(blocker=reason, reason_codes=[queue_reasons.code(reason)],
+                       fallback="retrying the same order each cycle")
+            due = row["due"]
+            if checkout:
+                now = self.clock()
+                previous = row["why"] if row["why"].get("blocker") == reason else {}
+                since = previous.get("blocked_since", now)
+                delay = min(300, 15 * 2 ** min(5, previous.get("checks", 0)))
+                due = now + delay
+                why.update(blocked_since=min(now, since), checked_at=now,
+                           checks=min(6, previous.get("checks", 0) + 1), retry_at=due,
+                           fallback="check the checkout on the worker or correct the original order at its source")
+            self.db.execute("UPDATE task SET why=?,due=? WHERE id=? AND state='queued'",
+                            (json.dumps(why), due, task))
+            return True
 
     def plan(self, task, job):
         with self.write():
@@ -205,6 +226,11 @@ class Store:
                            fallback="rechecking placement and harness currency each cycle")
                 target = job.get("target")
                 if target in rejected:
+                    why["reason_codes"] = list(dict.fromkeys(map(queue_reasons.code, rejected[target])))
+                    previous = row["why"]
+                    since = (previous.get("blocked_since", now)
+                             if why["reason_codes"] == previous.get("reason_codes") else now)
+                    why.update(checked_at=now, blocked_since=min(now, since))
                     why.update(provider_wait.queued(job, samples.get(target, {}), rejected[target], now))
                 if row["due"] > now and skipped:
                     why.update(blocker="; ".join(dict.fromkeys(skipped.values())),
@@ -320,9 +346,10 @@ class Store:
         return self.db.execute("""UPDATE task SET state='cancelled'
             WHERE id=? AND state IN ('queued','running')""", (task,)).rowcount == 1
 
-    def retired(self, attempt):
+    def retired(self, attempt, final=None):
         with self.write():
             if self.get(attempt["task"])["state"] == "cancelled":
-                self.db.execute("""UPDATE attempt SET finished=?,failure='cancelled'
-                    WHERE run=? AND task=? AND finished IS NULL""",
-                                (self.clock(), attempt["run"], attempt["task"]))
+                self.db.execute("""UPDATE attempt SET finished=?,failure='cancelled',evidence=?
+                    WHERE run=? AND task=? AND generation=? AND finished IS NULL""",
+                                (self.clock(), json.dumps(final) if final else None, attempt["run"],
+                                 attempt["task"], attempt["generation"]))

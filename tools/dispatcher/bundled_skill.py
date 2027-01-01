@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import fcntl
 import os
 from pathlib import Path
 import platform
@@ -162,3 +163,35 @@ def reconcile(home, node, *, previous=None):
     except ERRORS:
         pass  # Optional registrations must not break a receiver or CLI upgrade.
     return count
+
+
+def maintain(home, path, config, revision):
+    """Retry missed Linux link updates only while the installed pins agree."""
+    from . import refresh
+    node = config.get("node", {})
+    if (platform.system() != "Linux" or node.get("os") != "Linux"
+            or path != home / ".local/state/rally/config.json"):
+        return {}
+    base = home / ".local/share/rally-tools"
+    try:
+        if not _private_state(home):
+            return {"state": "unverified"}
+        with sync_local.directory(home, base.relative_to(home), trusted=True) as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            launcher = Path(node["launcher"])
+            if (launcher.parent != base / "releases" / revision
+                    or (base / "bin/rally").resolve(strict=True) != launcher.parent / "tools/rally"):
+                return {"state": "release_mismatch"}
+            source = _source(home, launcher.parent, selected=launcher)
+            with sync_local.directory(home, path.parent.relative_to(home), trusted=True) as fd:
+                current = refresh.saved(fd, path.name)
+            if current.get("node", {}).get("sync"):
+                current["node"]["sync"], _ = _follow(current["node"]["sync"], source)
+            if current != config:
+                return {"state": "roster_changed"}
+            count = reconcile(home, dict(node))
+            return dict(state="checked", updated=count)
+    except BlockingIOError:
+        return {"state": "upgrade_in_progress"}
+    except ERRORS:
+        return {"state": "unverified"}
