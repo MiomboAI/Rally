@@ -265,6 +265,42 @@ rally submit \
   the receipt, task status or machine load. Check the reported blocker and
   fallback. Preserve the order while correcting the cause.
 
+## Follow one job from the sender
+
+The request ID printed before delivery is the permanent job ID.
+`submit` also returns it as `job_id`. A job can have multiple tasks and
+each task can have several attempts. From the original device and project
+context, use the same ID to follow all members, including after a move.
+
+```sh
+rally job "$request_id" --human
+rally job "$request_id" --follow --timeout 600 --human
+rally job "$request_id" --member 2 --output second-review.md
+```
+
+The first two calls only observe. The last creates a new private file after
+verifying the completed review. Omit `--member` for a single review.
+For a coding order with change capture, `rally job "$request_id" --changes`
+returns private JSON for the verified attempt, including an outstanding
+question or a frozen change set. Plain status omits the returned content.
+
+Job JSON version 1 includes `delivery`. An `accepted` job reports
+`history`, `destination`, the ordered `ids`, confirmed `tasks` and a list
+of `unavailable` task IDs. Read `tasks[].guidance` for the next step.
+`pending`, `transferring`, `changing` and `withdrawing` leave delivery
+unconfirmed. `withdrawn` shows the IDs cancelled or draining at withdrawal.
+`rejected` reports a saved refusal. Only a complete, confirmed route can
+lead to a status or result read. If any reply is missing, repeat the
+lookup. Use `receipt` to actively recover a pending delivery or transfer.
+
+A single read exits 0 for a complete observation, 2 for a pending or
+partial view, or 1 on error. With `--follow`, Rally checks every two
+seconds by default and exits 0 when all tasks succeed, 1 on an unsuccessful
+outcome, 124 on timeout or 130 on interruption. The timeout covers status
+checks. An optional result read follows completion. No lookup resubmits,
+moves, cancels or changes a job. From a different peer, continue to use
+`rally status TASK_ID` for shared task metadata.
+
 ## Receipts and retries
 
 The client prints a request ID before delivery. An accepted response includes

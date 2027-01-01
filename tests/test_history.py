@@ -119,5 +119,6 @@ class FleetHistory(unittest.TestCase):
                         resume=dict(id="private-only"), attempts=[dict(session="private-only")])
         self.network.call = call
         view = dashboard.snapshot(self.network, self.home, True, task=task_id)
-        self.assertEqual(view["tasks"], [dict(id=task_id, state="succeeded")])
+        self.assertEqual(view["tasks"], [dict(id=task_id, state="succeeded", guidance=dict(
+            version=1, state="complete", actor="none", action="none", next="The task finished.", reason=None))])
         self.assertNotIn("private-only", json.dumps(view))

@@ -246,6 +246,8 @@ def respond(store, config, source, project, key, item, **submission):
             job = store.get(body["task"])["job"]
             origin = job.get("request_origin", {})
             if origin.get("source") == source and origin.get("confined", "") == project:
+                if isinstance(origin.get("request"), str) and mailbox.KEY.fullmatch(origin["request"]):
+                    result["job_id"] = origin["request"]
                 if resume := store.resume(body["task"]):
                     result["resume"] = resume
         return result

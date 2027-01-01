@@ -85,6 +85,7 @@ Send and follow a task
   rally load --human
   rally submit --project sample --scope read-only --task "Review the latest commit."
   rally list --human
+  rally job REQUEST_ID --human
   rally wait TASK_ID --timeout 600 --human
 
 Omit --human for JSON output.""")
@@ -94,8 +95,9 @@ Omit --human for JSON output.""")
                         help="peer roster (default ~/.local/state/rally/config.json)")
     parser.add_argument("--wait", default=20, type=int, help="per-peer timeout in seconds (default 20)")
     sub = parser.add_subparsers(dest="action", required=True)
-    from dispatcher import fleet_check, repair, upgrade
+    from dispatcher import fleet_check, jobs, repair, upgrade
     fleet_check.arguments(sub)
+    jobs.arguments(sub, seconds)
     repair.arguments(sub)
     upgrade.arguments(sub)
     batch = sub.add_parser("plan", allow_abbrev=False,
@@ -246,6 +248,9 @@ Omit --human for JSON output.""")
             return collector.run(config, config_path, watch=args["watch"], measurement=args["measurement"])
         if args["action"] == "wait":
             return wait_for_task(config, args, wait, human)
+        if args["action"] == "job":
+            options = {k: v for k, v in args.items() if k != "action"}
+            return jobs.run(config, Path.home(), key, human=human, output=destination, peer_wait=wait, **options)
         if args["action"] == "dashboard":
             from dispatcher import dashboard
             # Unwind the foreground Serve context even when a supervisor
@@ -275,6 +280,8 @@ Omit --human for JSON output.""")
             result = client.receipt(network, Path.home(), key, history=args["history"])
         else:
             result = client.send(network, Path.home(), key, body)
+        if args["action"] == "submit":
+            result = dict(result, job_id=key)
         if destination is not None:
             result = result_file.save(destination, args["task"], result)
         output = cli_views.render(args["action"], result) if human else json.dumps(result, indent=2)
@@ -282,6 +289,8 @@ Omit --human for JSON output.""")
         error = dict(error=str(exc))
         if args.get("action") in ("submit", "cancel", "receipt"):
             error["request"] = key
+        if args.get("action") in ("submit", "job"):
+            error["job_id"] = key
         print(cli_views.render("error", error) if human else json.dumps(error), file=sys.stderr)
         return 75 if isinstance(exc, supervision.AlreadyRunning) else 1
     print(output)
