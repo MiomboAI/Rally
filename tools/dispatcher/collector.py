@@ -14,6 +14,9 @@ from .placement import number
 HARNESS = "codex"
 SOURCE = "rally-dedicated-v1"
 LOGIN_SOURCE = "rally-login-v1"
+READ_TIMEOUT = 20
+SHUTDOWN_TIMEOUT = 2
+MEASUREMENT_WAIT = READ_TIMEOUT + SHUTDOWN_TIMEOUT + 1
 
 
 def location(path, *, active=False):
@@ -32,7 +35,7 @@ class Reader:
     def __init__(self, process):
         self.process = process
         self.buffer = b""
-        self.deadline = time.monotonic() + 20
+        self.deadline = time.monotonic() + READ_TIMEOUT
         self.serial = 0
 
     def write(self, message):
@@ -137,7 +140,7 @@ def probe(directory):
         finally:
             proc.stdin.close()
             try:
-                proc.wait(timeout=2)
+                proc.wait(timeout=SHUTDOWN_TIMEOUT)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
@@ -239,8 +242,13 @@ def run(config, config_path, *, watch, recovery=False, measurement=False):
             or node.get("pools") != {HARNESS: pool_id} or node.get("pool")
             or config.get("pool_cache") != str(path) or config.get("shares") or config.get("provider_cache") is not None):
         raise ValueError("Use a worker roster created with --dedicated. Shared pools need their own measured meter.")
+    # A scheduled measurement can coincide with a brief receiver refresh.
+    # Allow one reader timeout plus shutdown. All other callers stay nonblocking.
+    scheduled = measurement and not watch and not recovery
     try:
-        with refresh.locked(path.parent) as fd:
+        with refresh.locked(path.parent, wait_seconds=MEASUREMENT_WAIT if scheduled else 0) as fd:
+            if scheduled and refresh.saved(fd, config_path.name) != config:
+                raise ValueError("Worker roster changed before collection. Retry with the current roster.")
             if recovery:
                 if not _refresh_due(fd, config, config_path, path, time.time()):
                     return 0

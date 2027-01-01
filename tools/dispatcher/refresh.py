@@ -1,4 +1,4 @@
-"""Private per-provider publication, nonblocking exclusion and joined placement checks."""
+"""Private per-provider publication, exclusive collection and joined placement checks."""
 from __future__ import annotations
 
 from contextlib import contextmanager, ExitStack
@@ -30,7 +30,7 @@ def saved(fd, name):
 
 
 @contextmanager
-def locked(directory, *, roster=None):
+def locked(directory, *, roster=None, wait_seconds=0):
     """The watcher locks the directory. A second provider can lock the roster independently."""
     if directory.resolve() != directory:
         raise ValueError("Use a private directory without redirections.")
@@ -41,10 +41,23 @@ def locked(directory, *, roster=None):
         if info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise ValueError("Collection requires an owned private roster directory (0700).")
         lock = fd if roster is None else stack.enter_context(_roster(fd, roster))
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError("Another collector is using this directory.") from None
+        deadline = time.monotonic() + wait_seconds if wait_seconds else None
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                remaining = deadline - time.monotonic() if deadline is not None else 0
+                if remaining > 0:
+                    time.sleep(min(0.1, remaining))
+                    if time.monotonic() < deadline:
+                        continue
+                raise ValueError("Another collector is using this directory.") from None
+        if wait_seconds:
+            current = directory.lstat()
+            if (directory.resolve() != directory or not os.path.samestat(info, current)
+                    or current.st_uid != os.geteuid() or current.st_mode & 0o077):
+                raise ValueError("Collector directory changed while waiting.")
         yield fd
 
 
